@@ -8,6 +8,7 @@ import { WIZARD_STORAGE_KEYS, readWizardStorage } from '@/lib/wizard-storage';
 
 type Props = {
   lang: Language;
+  backHref: string;
   unit?: string;
 };
 
@@ -262,13 +263,14 @@ const getFastTrackBaseFinancials = (
   balanceSheet: BalanceSheetStorage,
 ): FastTrackBaseFinancials => ({
   revenue: readStatementValue(incomeStatement.sales),
-  cogs: readStatementValue(incomeStatement.purchases),
-  administrativeExpenses: readStatementValue(incomeStatement.adminExpenses),
-  personnelExpenses: readStatementValue(incomeStatement.personnelExpenses),
-  depreciationAndAmortization: readStatementValue(incomeStatement.amortizations),
+  // The statement displays signed expenses; the projection model expects cost magnitudes.
+  cogs: Math.abs(readStatementValue(incomeStatement.purchases)),
+  administrativeExpenses: Math.abs(readStatementValue(incomeStatement.adminExpenses)),
+  personnelExpenses: Math.abs(readStatementValue(incomeStatement.personnelExpenses)),
+  depreciationAndAmortization: Math.abs(readStatementValue(incomeStatement.amortizations)),
   financialIncome: readStatementValue(incomeStatement.financialIncome),
-  financialExpenses: readStatementValue(incomeStatement.financialExpenses),
-  corporateTax: readStatementValue(incomeStatement.corporateTax),
+  financialExpenses: Math.abs(readStatementValue(incomeStatement.financialExpenses)),
+  corporateTax: Math.abs(readStatementValue(incomeStatement.corporateTax)),
   fixedAssets: readStatementValue(balanceSheet.assets?.[0]),
   intangibleAssets: readStatementValue(balanceSheet.assets?.[1]),
   longTermInvestments: readStatementValue(balanceSheet.assets?.[2]),
@@ -285,7 +287,7 @@ const getFastTrackBaseFinancials = (
   otherLiabilities: readStatementValue(balanceSheet.liabilities?.[6]),
 });
 
-export function RevenueAssumptionsSpeedTrack({ lang, unit }: Props) {
+export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
   const selectedUnitLabel = getUnitLabel(unit, lang);
   const sentenceUnitLabel = getSentenceUnitLabel(selectedUnitLabel);
   const t: RevenueAssumptionsTranslations = {
@@ -573,7 +575,7 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit }: Props) {
 
   return (
     <WizardStepShell
-      backHref="/wizard/revenue-assumptions/mode"
+      backHref={backHref}
       description=""
       lang={lang}
       step={7}

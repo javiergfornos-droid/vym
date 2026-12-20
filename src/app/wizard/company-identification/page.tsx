@@ -1,11 +1,11 @@
 import { TopNav } from '@/components/top-nav';
 import { CompanyIdentificationForm } from '@/components/company-identification-form';
 import { WizardStepShell } from '@/components/wizard-step-shell';
-import { getLanguage } from '@/lib/i18n';
+import { REVENUE_OPTIONS } from '@/lib/financial-amounts';
+import { getWizardContext, type WizardSearchParams } from '@/lib/wizard-query';
 
-type Props = { searchParams: { lang?: string } };
+type Props = { searchParams: WizardSearchParams };
 
-const REVENUE_OPTIONS = ['<1m', '1-3m', '3-5m', '5-10m', '>10m'];
 const PROVINCES = [
   'Álava',
   'Albacete',
@@ -62,14 +62,13 @@ const PROVINCES = [
 const FOUNDATION_YEARS = Array.from({ length: 2026 - 1960 + 1 }, (_, index) => String(2026 - index));
 
 export default function CompanyIdentificationPage({ searchParams }: Props) {
-  const lang = getLanguage(searchParams.lang);
+  const { lang, query } = getWizardContext(searchParams);
   const labels =
     lang === 'es'
       ? {
           title: 'Cuéntanos algo sobre tu empresa',
-          subtitlePrefix: 'Cuanta más información compartas, mejor podremos contextualizar tu valoración.',
-          subtitleEmphasis: 'No es obligatorio',
-          subtitleSuffix: 'identificar la empresa para continuar.',
+          subtitle: 'Solo necesitamos tu sector y tu rango de facturación.',
+          privacy: 'No es necesario identificar a tu empresa.',
           companyName: 'Nombre de la empresa',
           website: 'Sitio web',
           nace: 'Código NACE',
@@ -81,14 +80,15 @@ export default function CompanyIdentificationPage({ searchParams }: Props) {
           selectPlaceholder: 'Selecciona una opción',
           single: 'Único Accionista',
           multiple: 'Múltiples Accionistas',
-          sidebar:
-            'Esta información nos ayuda a comparar tu empresa con referencias sectoriales más cercanas. Si prefieres, puedes continuar con información mínima.',
+          sidebar: 'El sector y la facturación nos ayudan a seleccionar empresas comparables y a proponerte hipótesis de valoración.',
+          requiredHint: '* Campos obligatorios',
+          sectorError: 'Indica el sector de actividad de tu empresa.',
+          revenueError: 'Selecciona un rango de facturación.',
         }
       : {
           title: 'Tell us something about your company',
-          subtitlePrefix: 'The more information you provide, the better we can contextualize your valuation.',
-          subtitleEmphasis: 'It is not required',
-          subtitleSuffix: 'to identify the company in order to continue.',
+          subtitle: 'We only need your sector and revenue range.',
+          privacy: 'You don’t need to identify your company.',
           companyName: 'Company name',
           website: 'Website',
           nace: 'NACE',
@@ -100,23 +100,24 @@ export default function CompanyIdentificationPage({ searchParams }: Props) {
           selectPlaceholder: 'Select one option',
           single: 'Single Shareholder',
           multiple: 'Multiple Shareholders',
-          sidebar:
-            'This information helps us compare your company with more relevant sector references. If you prefer, you can continue with minimal information.',
+          sidebar: 'Your sector and revenue help us select comparable companies and suggest valuation assumptions.',
+          requiredHint: '* Required fields',
+          sectorError: 'Enter your company’s sector.',
+          revenueError: 'Select a revenue range.',
         };
 
   return (
     <>
-      <TopNav currentPath="/wizard/company-identification" lang={lang} />
+      <TopNav currentPath={`/wizard/company-identification?${query}`} lang={lang} />
       <WizardStepShell
         backHref="/wizard/intro"
         description={
           <>
-            {labels.subtitlePrefix}{' '}
-            <strong>{labels.subtitleEmphasis}</strong> {labels.subtitleSuffix}
+            {labels.subtitle} <strong>{labels.privacy}</strong>
           </>
         }
         lang={lang}
-        nextHref="/wizard/unit-fiscal-year"
+        nextFormId="company-form"
         step={2}
         title={labels.title}
         total={7}
@@ -125,6 +126,7 @@ export default function CompanyIdentificationPage({ searchParams }: Props) {
           foundationYears={FOUNDATION_YEARS}
           lang={lang}
           labels={labels}
+          nextHref={`/wizard/unit-fiscal-year?${query}&lang=${lang}`}
           provinces={PROVINCES}
           revenueOptions={REVENUE_OPTIONS}
         />

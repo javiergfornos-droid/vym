@@ -2,25 +2,15 @@ import Link from 'next/link';
 
 import { TopNav } from '@/components/top-nav';
 import { WizardStepShell } from '@/components/wizard-step-shell';
-import { getLanguage } from '@/lib/i18n';
+import { unitLabel } from '@/lib/financial-amounts';
+import { getWizardContext, type WizardSearchParams, YEAR_OPTIONS } from '@/lib/wizard-query';
 
-type Props = { searchParams: { lang?: string; unit?: string; fiscalYear?: string } };
+type Props = { searchParams: WizardSearchParams };
 
-type UnitValue = 'eur' | 'k-eur' | 'm-eur';
-
-const UNIT_OPTIONS: Array<{ value: UnitValue; label: string }> = [
-  { value: 'eur', label: 'Euros' },
-  { value: 'k-eur', label: 'Miles de euros' },
-  { value: 'm-eur', label: 'Millones de euros' },
-];
-
-const YEAR_OPTIONS = ['2025', '2024'];
+const UNIT_OPTIONS = ['eur', 'k-eur', 'm-eur'] as const;
 
 export default function UnitFiscalYearPage({ searchParams }: Props) {
-  const lang = getLanguage(searchParams.lang);
-  const selectedUnit = UNIT_OPTIONS.find((option) => option.value === searchParams.unit)?.value ?? 'eur';
-  const selectedYear = YEAR_OPTIONS.includes(searchParams.fiscalYear ?? '') ? (searchParams.fiscalYear as string) : '2025';
-  const nextHref = `/wizard/income-statement?unit=${selectedUnit}&fiscalYear=${selectedYear}`;
+  const { lang, unit: selectedUnit, fiscalYear: selectedYear, query } = getWizardContext(searchParams);
 
   const labels =
     lang === 'es'
@@ -39,12 +29,12 @@ export default function UnitFiscalYearPage({ searchParams }: Props) {
 
   return (
     <>
-      <TopNav currentPath="/wizard/unit-fiscal-year" lang={lang} />
+      <TopNav currentPath={`/wizard/unit-fiscal-year?${query}`} lang={lang} />
       <WizardStepShell
-        backHref="/wizard/company-identification"
+        backHref={`/wizard/company-identification?${query}`}
         description={labels.description}
         lang={lang}
-        nextHref={nextHref}
+        nextHref={`/wizard/income-statement?${query}`}
         step={3}
         title={labels.title}
         total={7}
@@ -54,11 +44,11 @@ export default function UnitFiscalYearPage({ searchParams }: Props) {
             <h2 className="mb-3 text-sm text-mutedInk">{labels.unit}</h2>
             <div className="flex flex-wrap gap-3">
               {UNIT_OPTIONS.map((option) => {
-                const active = option.value === selectedUnit;
-                const href = `/wizard/unit-fiscal-year?lang=${lang}&unit=${option.value}&fiscalYear=${selectedYear}`;
+                const active = option === selectedUnit;
+                const href = `/wizard/unit-fiscal-year?lang=${lang}&unit=${option}&fiscalYear=${selectedYear}`;
                 return (
                   <Link
-                    key={option.value}
+                    key={option}
                     className={`rounded-full px-4 py-2 text-sm transition ${
                       active
                         ? 'border border-accent bg-accent text-ivory'
@@ -66,7 +56,7 @@ export default function UnitFiscalYearPage({ searchParams }: Props) {
                     }`}
                     href={href}
                   >
-                    {option.label}
+                    {unitLabel(option, lang)}
                   </Link>
                 );
               })}

@@ -20,6 +20,9 @@ export function TopNav({ lang, currentPath }: Props) {
           <p className="font-editorial text-2xl tracking-premium text-slateInk">{t.brand}</p>
           <p className="text-xs uppercase tracking-[0.15em] text-mutedInk">{t.subtitle}</p>
         </Link>
+        <div className="font-editorial lg:hidden">
+          <LanguageSwitcher current={lang} href={currentPath} />
+        </div>
         <div className="hidden items-center gap-7 font-editorial text-sm text-slateInk lg:flex">
           <Link href={withLang('/how-it-works', lang)}>{t.nav.how}</Link>
           <Link href={withLang('/what-we-do', lang)}>{t.nav.what}</Link>
