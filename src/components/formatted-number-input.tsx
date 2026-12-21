@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { formatAmount, parseAmount, type Unit } from '@/lib/financial-amounts';
 import type { Language } from '@/lib/i18n';
 import { signedExpense } from '@/lib/statements';
@@ -17,6 +17,7 @@ type Props = {
 
 export function FormattedNumberInput({ lang, unit, value, onChange, label, expense, required }: Props) {
   const id = useId();
+  const beforeEdit = useRef(value);
   const [draft, setDraft] = useState<string | null>(null);
   const [showError, setShowError] = useState(false);
   const invalid = draft !== null && parseAmount(draft, lang, unit) === null;
@@ -38,7 +39,11 @@ export function FormattedNumberInput({ lang, unit, value, onChange, label, expen
         inputMode="decimal"
         type="text"
         value={draft ?? formatAmount(value, lang)}
-        onFocus={() => setDraft((prev) => prev ?? (lang === 'es' ? value.replace('.', ',') : value))}
+        onFocus={() => {
+          if (draft !== null) return;
+          beforeEdit.current = value;
+          setDraft(lang === 'es' ? value.replace('.', ',') : value);
+        }}
         onInvalid={(event) => {
           event.preventDefault();
           setShowError(true);
@@ -53,9 +58,9 @@ export function FormattedNumberInput({ lang, unit, value, onChange, label, expen
           const parsed = parseAmount(raw, lang, unit);
           setDraft(raw);
           setShowError(false);
-          // Keep the user's text intact during editing. Format with a single minus on blur.
-          const amount = parsed ?? '';
-          onChange(expense ? signedExpense(amount) : amount);
+          // A typo must not save a partial value (e.g. the first digit of "1o00").
+          if (parsed === null) onChange(beforeEdit.current);
+          else onChange(expense ? signedExpense(parsed) : parsed);
         }}
       />
       {error && showError && <p id={id + '-error'} role="alert" className="mt-1 text-sm text-red-800">{error}</p>}

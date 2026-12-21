@@ -37,6 +37,12 @@ export function IncomeStatementForm({ lang, unit, fiscalYear }: Props) {
   const suggested = revenueBand(totals.revenue);
   const next = () => router.push(`/wizard/balance-sheet?unit=${unit}&fiscalYear=${fiscalYear}&lang=${lang}`);
   const companyData = () => readWizardStorage<{ revenueBand?: string }>(WIZARD_STORAGE_KEYS.company, {});
+  const confirmBand = (form: HTMLFormElement | null, update: boolean) => {
+    // Amounts can still be edited while the range question is visible.
+    if (!form?.reportValidity()) return;
+    if (update) writeWizardStorage(WIZARD_STORAGE_KEYS.company, { ...companyData(), revenueBand: suggested });
+    next();
+  };
   const amount = (cents: number) => formatAmount(fromCents(cents, unit), lang);
   const percentage = new Intl.NumberFormat(es ? 'es-ES' : 'en-US', {
     style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1,
@@ -115,13 +121,11 @@ export function IncomeStatementForm({ lang, unit, fiscalYear }: Props) {
           </p>
           <div className="flex flex-wrap gap-2 text-sm">
             <button type="button" className="rounded-full bg-accent px-4 py-2 text-ivory"
-              onClick={() => {
-                writeWizardStorage(WIZARD_STORAGE_KEYS.company, { ...companyData(), revenueBand: suggested });
-                next();
-              }}>
+              onClick={(event) => confirmBand(event.currentTarget.form, true)}>
               {es ? 'Actualizar y continuar' : 'Update and continue'}
             </button>
-            <button type="button" className="rounded-full border border-line bg-white px-4 py-2" onClick={next}>
+            <button type="button" className="rounded-full border border-line bg-white px-4 py-2"
+              onClick={(event) => confirmBand(event.currentTarget.form, false)}>
               {es ? 'Mantener el rango inicial' : 'Keep original range'}
             </button>
           </div>

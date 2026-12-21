@@ -2,7 +2,7 @@ import type { Language } from './i18n';
 
 export type Unit = 'eur' | 'k-eur' | 'm-eur';
 export const REVENUE_OPTIONS = ['<1m', '1-3m', '3-5m', '5-10m', '>10m'] as const;
-const decimalPlaces = { eur: 2, 'k-eur': 5, 'm-eur': 8 };
+export const decimalPlaces = { eur: 2, 'k-eur': 5, 'm-eur': 8 };
 const labels = {
   es: { eur: 'Euros', 'k-eur': 'Miles de euros', 'm-eur': 'Millones de euros' },
   en: { eur: 'Euros', 'k-eur': 'Thousands of euros', 'm-eur': 'Millions of euros' },
@@ -20,7 +20,12 @@ export function unitLabel(unit: Unit, lang: Language) {
 export function toCents(value: string, unit: Unit): number {
   if (!value) return 0;
   const [whole, fraction = ''] = value.split('.');
-  return Number(whole + fraction.padEnd(decimalPlaces[unit], '0'));
+  const places = decimalPlaces[unit];
+  // Legacy values can have extra digits (e.g. "1000.000"). Round once, in
+  // decimal, instead of treating those digits as additional places of scale.
+  const cents = Number(whole + fraction.slice(0, places).padEnd(places, '0'));
+  if (fraction[places] >= '5') return cents + (value.startsWith('-') ? -1 : 1);
+  return cents;
 }
 
 export function fromCents(cents: number, unit: Unit): string {
@@ -28,6 +33,13 @@ export function fromCents(cents: number, unit: Unit): string {
   const digits = String(Math.abs(cents)).padStart(places + 1, '0');
   const fraction = digits.slice(-places).replace(/0+$/, '');
   return (cents < 0 ? '-' : '') + digits.slice(0, -places) + (fraction ? '.' + fraction : '');
+}
+
+// Before units were stored, values were decimal strings in the selected unit.
+export function restoreAmount(value: string, previous: Unit | undefined, unit: Unit) {
+  const source = previous ?? unit;
+  if (!value || (source === unit && (value.split('.')[1]?.length ?? 0) <= decimalPlaces[unit])) return value;
+  return fromCents(toCents(value, source), unit);
 }
 
 // A single thousands separator is not a decimal point: 1.000 (ES) and 1,000 (EN) are 1000.

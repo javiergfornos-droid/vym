@@ -42,6 +42,29 @@ test('Mixed signs and previous sessions produce the same results across scales',
     { assets: ['12340', ''], liabilities: ['-1500'], unit: 'eur' });
 });
 
+test('Legacy decimal strings retain their scale after loading and reloading', () => {
+  const saved = restoreIncome({ sales: '1000.000', purchases: '500' }, 'eur');
+  assert.equal(saved.sales, '1000');
+  assert.equal(saved.purchases, '-500');
+  assert.equal(incomeTotals(restoreIncome(saved, 'eur'), 'eur').ebitda, 50_000);
+  assert.equal(restoreIncome(saved, 'k-eur').sales, '1');
+  assert.equal(restoreIncome({ sales: '1250.50', unit: 'eur' }, 'eur').sales, '1250.50');
+  assert.deepEqual(restoreBalance({ assets: ['1.005', '1.0049'], liabilities: ['-1.005', '-0.005'] }, 'eur'),
+    { assets: ['1.01', '1'], liabilities: ['-1.01', '-0.01'], unit: 'eur' });
+});
+
+test('Statements saved in different units keep amounts and ratios in any display unit', () => {
+  const income = { sales: '2000.000010', purchases: '-1000', unit: 'k-eur' } as const;
+  const balance = { assets: ['0.25'], liabilities: ['0.20'], unit: 'm-eur' as const };
+  for (const unit of ['eur', 'k-eur', 'm-eur'] as const) {
+    const restored = restoreIncome(income, unit);
+    const { assets, liabilities } = restoreBalance(balance, unit);
+    assert.equal(incomeTotals(restored, unit).revenue, 200_000_001);
+    assert.equal(toCents(assets[0], unit), 25_000_000);
+    assert.equal((Number(liabilities[0]) / Math.abs(Number(restored.purchases))) * 365, 73);
+  }
+});
+
 test('Revenue thresholds are unambiguous to the cent, including exactly €10m', () => {
   for (const [euros, band] of [
     ['999999.99', '<1m'], ['1000000', '1-3m'], ['2999999.99', '1-3m'], ['3000000', '3-5m'],

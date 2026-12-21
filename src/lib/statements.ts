@@ -1,4 +1,4 @@
-import { fromCents, toCents, type Unit } from './financial-amounts';
+import { restoreAmount, toCents, type Unit } from './financial-amounts';
 
 export const EMPTY_INCOME = {
   sales: '', purchases: '', adminExpenses: '', personnelExpenses: '',
@@ -15,24 +15,18 @@ export function signedExpense(amount: string) {
   return Number(amount) ? '-' + amount.replace(/^-/, '') : amount;
 }
 
-// Old sessions have no unit and stored positive costs. New sessions retain the scale
-// with each statement so changing units never reinterprets the amounts already entered.
-function rescale(value: string, previous: Unit | undefined, unit: Unit) {
-  return value && previous && unit !== previous ? fromCents(toCents(value, previous), unit) : value;
-}
-
-export function restoreIncome(saved: Income & { unit?: Unit }, unit: Unit) {
+export function restoreIncome(saved: Partial<Income> & { unit?: Unit }, unit: Unit) {
   const values = { ...EMPTY_INCOME };
   for (const key of Object.keys(EMPTY_INCOME) as IncomeKey[]) {
-    const value = rescale(saved[key] ?? '', saved.unit, unit);
+    const value = restoreAmount(saved[key] ?? '', saved.unit, unit);
     values[key] = isExpense(key) ? signedExpense(value) : value;
   }
   return { ...values, unit };
 }
 
-export function restoreBalance(saved: Balance & { unit?: Unit }, unit: Unit) {
-  const convert = (value: string) => rescale(value, saved.unit, unit);
-  return { assets: saved.assets.map(convert), liabilities: saved.liabilities.map(convert), unit };
+export function restoreBalance(saved: Partial<Balance> & { unit?: Unit }, unit: Unit) {
+  const convert = (value: string) => restoreAmount(value, saved.unit, unit);
+  return { assets: (saved.assets ?? []).map(convert), liabilities: (saved.liabilities ?? []).map(convert), unit };
 }
 
 export function incomeTotals(income: Income, unit: Unit) {

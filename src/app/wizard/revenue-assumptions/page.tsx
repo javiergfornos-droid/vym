@@ -16,7 +16,7 @@ export default function RevenueAssumptionsPage({ searchParams }: Props) {
     <>
       <TopNav currentPath={`/wizard/revenue-assumptions?${query}&track=${track}`} lang={lang} />
       {track === 'speed' ? (
-        <RevenueAssumptionsSpeedTrack lang={lang} unit={unit} backHref={backHref} />
+        <RevenueAssumptionsSpeedTrack key={unit} lang={lang} unit={unit} backHref={backHref} />
       ) : (
         <RevenueAssumptionsStepByStep lang={lang} backHref={backHref} />
       )}
