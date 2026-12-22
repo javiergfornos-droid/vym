@@ -1,159 +1,136 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useMemo, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 
-import { WIZARD_STORAGE_KEYS, readWizardStorage, writeWizardStorage } from '@/lib/wizard-storage';
-import { FormattedNumberInput } from './formatted-number-input';
+import { formatAmount, formatEuros, fromCents, revenueBand, type Unit } from '@/lib/financial-amounts';
+import type { Language } from '@/lib/i18n';
+import { EMPTY_INCOME, incomeTotals, isExpense, restoreIncome, type IncomeKey } from '@/lib/statements';
+import { useWizardValues } from '@/lib/use-wizard-values';
+import { readWizardStorage, WIZARD_STORAGE_KEYS, writeWizardStorage } from '@/lib/wizard-storage';
+import { StatementHeader, StatementRow } from './statement-rows';
 import { WizardResetActions } from './wizard-reset-actions';
 
-type ItemKey =
-  | 'sales'
-  | 'purchases'
-  | 'adminExpenses'
-  | 'personnelExpenses'
-  | 'amortizations'
-  | 'financialIncome'
-  | 'financialExpenses'
-  | 'corporateTax';
-
-type IncomeStatementFormProps = {
-  lang: 'es' | 'en';
-  unitLabel: string;
+const items: Record<IncomeKey, Record<Language, string>> = {
+  sales: { es: 'Ventas / Ingresos', en: 'Sales / Revenue' },
+  purchases: { es: 'Compras / Aprovisionamientos', en: 'Purchases / Supplies' },
+  adminExpenses: { es: 'Gastos administrativos', en: 'Administrative expenses' },
+  personnelExpenses: { es: 'Gastos de personal', en: 'Personnel expenses' },
+  amortizations: { es: 'Amortizaciones', en: 'Depreciation and amortization' },
+  financialIncome: { es: 'Ingresos financieros', en: 'Financial income' },
+  financialExpenses: { es: 'Gastos financieros', en: 'Financial expenses' },
+  corporateTax: { es: 'Impuesto sobre sociedades', en: 'Corporate income tax' },
 };
 
-export function IncomeStatementForm({ lang, unitLabel }: IncomeStatementFormProps) {
-  const labels =
-    lang === 'es'
-      ? {
-          note: 'Introduce los gastos como valores positivos.',
-          amount: 'Importe',
-          ebitda: 'EBITDA',
-          ebit: 'EBIT',
-          ebitdaMargin: 'Margen EBITDA',
-          ebitMargin: 'Margen EBIT',
-          items: [
-            { key: 'sales' as ItemKey, label: 'Ventas / Ingresos' },
-            { key: 'purchases' as ItemKey, label: 'Compras / Aprovisionamientos' },
-            { key: 'adminExpenses' as ItemKey, label: 'Gastos Administrativos' },
-            { key: 'personnelExpenses' as ItemKey, label: 'Gastos de Personal' },
-            { key: 'amortizations' as ItemKey, label: 'Amortizaciones' },
-            { key: 'financialIncome' as ItemKey, label: 'Ingresos Financieros' },
-            { key: 'financialExpenses' as ItemKey, label: 'Gastos Financieros' },
-            { key: 'corporateTax' as ItemKey, label: 'Impuesto de Sociedades' },
-          ],
-        }
-      : {
-          note: 'Enter expenses as positive values.',
-          amount: 'Amount',
-          ebitda: 'EBITDA',
-          ebit: 'EBIT',
-          ebitdaMargin: 'EBITDA Margin',
-          ebitMargin: 'EBIT Margin',
-          items: [
-            { key: 'sales' as ItemKey, label: 'Sales / Revenue' },
-            { key: 'purchases' as ItemKey, label: 'Purchases / Supplies' },
-            { key: 'adminExpenses' as ItemKey, label: 'Administrative Expenses' },
-            { key: 'personnelExpenses' as ItemKey, label: 'Personnel Expenses' },
-            { key: 'amortizations' as ItemKey, label: 'Amortizations' },
-            { key: 'financialIncome' as ItemKey, label: 'Financial Income' },
-            { key: 'financialExpenses' as ItemKey, label: 'Financial Expenses' },
-            { key: 'corporateTax' as ItemKey, label: 'Corporate Income Tax' },
-          ],
-        };
+type Props = { lang: Language; unit: Unit; fiscalYear: string };
 
-  const initialValues: Record<ItemKey, string> = {
-    sales: '',
-    purchases: '',
-    adminExpenses: '',
-    personnelExpenses: '',
-    amortizations: '',
-    financialIncome: '',
-    financialExpenses: '',
-    corporateTax: '',
+export function IncomeStatementForm({ lang, unit, fiscalYear }: Props) {
+  const router = useRouter();
+  const es = lang === 'es';
+  const initial = useMemo(() => ({ ...EMPTY_INCOME, unit }), [unit]);
+  const restore = useCallback((saved: typeof initial) => restoreIncome(saved, unit), [unit]);
+  const [values, setValues] = useWizardValues(WIZARD_STORAGE_KEYS.incomeStatement, initial, restore);
+  const [previousBand, setPreviousBand] = useState('');
+  const [resetKey, setResetKey] = useState(0);
+  const question = useRef<HTMLDivElement>(null);
+  const totals = incomeTotals(values, unit);
+  const suggested = revenueBand(totals.revenue);
+  const next = () => router.push(`/wizard/balance-sheet?unit=${unit}&fiscalYear=${fiscalYear}&lang=${lang}`);
+  const companyData = () => readWizardStorage<{ revenueBand?: string }>(WIZARD_STORAGE_KEYS.company, {});
+  const confirmBand = (form: HTMLFormElement | null, update: boolean) => {
+    // Amounts can still be edited while the range question is visible.
+    if (!form?.reportValidity()) return;
+    if (update) writeWizardStorage(WIZARD_STORAGE_KEYS.company, { ...companyData(), revenueBand: suggested });
+    next();
   };
-
-  const [values, setValues] = useState<Record<ItemKey, string>>(initialValues);
-
-  useEffect(() => {
-    setValues(readWizardStorage(WIZARD_STORAGE_KEYS.incomeStatement, initialValues));
-  }, []);
-
-  useEffect(() => {
-    writeWizardStorage(WIZARD_STORAGE_KEYS.incomeStatement, values);
-  }, [values]);
-
-  const totals = useMemo(() => {
-    const number = (key: ItemKey) => Number(values[key] || 0);
-    const revenue = number('sales');
-    const ebitda = revenue - number('purchases') - number('adminExpenses') - number('personnelExpenses');
-    const ebit = ebitda - number('amortizations');
-
-    return {
-      ebitda,
-      ebit,
-      ebitdaMargin: revenue !== 0 ? ebitda / revenue : null,
-      ebitMargin: revenue !== 0 ? ebit / revenue : null,
-    };
-  }, [values]);
-
-  const formatNumber = (value: number) => new Intl.NumberFormat(lang === 'es' ? 'es-ES' : 'en-US').format(value);
-
-  const formatPercentage = (value: number | null) => {
-    if (value === null) {
-      return '—';
-    }
-
-    return new Intl.NumberFormat(lang === 'es' ? 'es-ES' : 'en-US', {
-      style: 'percent',
-      minimumFractionDigits: 1,
-      maximumFractionDigits: 1,
-    }).format(value);
-  };
+  const amount = (cents: number) => formatAmount(fromCents(cents, unit), lang);
+  const percentage = new Intl.NumberFormat(es ? 'es-ES' : 'en-US', {
+    style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1,
+  });
+  const margin = (ratio: number | null) => ratio === null ? '—' : percentage.format(ratio);
+  const indicators = [
+    ['EBITDA', amount(totals.ebitda)],
+    ['EBIT', amount(totals.ebit)],
+    [es ? 'Margen EBITDA' : 'EBITDA margin', margin(totals.ebitdaMargin)],
+    [es ? 'Margen EBIT' : 'EBIT margin', margin(totals.ebitMargin)],
+  ];
 
   return (
-    <div className="space-y-6">
-      <WizardResetActions lang={lang} onClearScreen={() => setValues(initialValues)} />
-
-      <p className="text-sm text-mutedInk">{labels.note}</p>
-
-      <div className="space-y-3">
-        {labels.items.map((item) => (
-          <div key={item.key} className="grid items-center gap-4 rounded-xl border border-line bg-ivory/40 p-3 md:grid-cols-[1.4fr_auto_1fr]">
-            <p className="text-slateInk">{item.label}</p>
-            <p className="text-sm text-mutedInk">{unitLabel}</p>
-            <label>
-              <span className="sr-only">
-                {item.label} {labels.amount}
-              </span>
-              <FormattedNumberInput
-                className="no-spinner w-full rounded-lg border border-line bg-white px-3 py-2 text-right text-slateInk outline-none transition focus:border-accent"
-                lang={lang}
-                value={values[item.key]}
-                onChange={(value) => setValues((prev) => ({ ...prev, [item.key]: value }))}
-              />
-            </label>
-          </div>
+    <form
+      id="income-form"
+      className="space-y-5"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const band = companyData().revenueBand;
+        if (band && band !== suggested) {
+          setPreviousBand(band);
+          requestAnimationFrame(() => question.current?.focus());
+          return;
+        }
+        next();
+      }}
+    >
+      <WizardResetActions lang={lang} onClearScreen={() => {
+        setValues(initial);
+        setPreviousBand('');
+        setResetKey((current) => current + 1);
+      }} />
+      <p className="text-sm leading-relaxed text-mutedInk">
+        {es
+          ? 'Solo las ventas son obligatorias (*). Puedes introducir los gastos con o sin signo: VYM los mostrará en negativo al salir de cada casilla.'
+          : 'Only revenue is required (*). Enter expenses with or without a minus sign. VYM will show them as negative when you leave each field.'}
+      </p>
+      <div key={resetKey}>
+        <StatementHeader unit={unit} lang={lang} />
+        {(Object.keys(items) as IncomeKey[]).map((key) => (
+          <Fragment key={key}>
+            <StatementRow
+              lang={lang} unit={unit} label={items[key][lang]} required={key === 'sales'}
+              value={values[key]} expense={isExpense(key)}
+              onChange={(value) => {
+                if (key === 'sales') setPreviousBand('');
+                setValues((prev) => ({ ...prev, [key]: value }));
+              }}
+            />
+            {key === 'personnelExpenses' && <StatementRow lang={lang} unit={unit} label="EBITDA" totalCents={totals.ebitda} />}
+            {key === 'amortizations' && <StatementRow lang={lang} unit={unit} label="EBIT" totalCents={totals.ebit} />}
+          </Fragment>
         ))}
       </div>
-
-      <div className="grid gap-3 border-t border-line pt-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-xl border border-line bg-white px-4 py-3">
-          <p className="text-xs uppercase tracking-[0.16em] text-mutedInk">{labels.ebitda}</p>
-          <p className="mt-1 text-xl text-slateInk">{formatNumber(totals.ebitda)}</p>
+      <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {indicators.map(([label, value]) => (
+          <div className="min-w-0 rounded-xl border border-line px-3 py-3" key={label}>
+            <dt className="text-xs uppercase tracking-[0.12em] text-mutedInk">{label}</dt>
+            <dd className="mt-1 break-words text-xl tabular-nums text-slateInk">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {values.sales !== '' && totals.operatingCosts === 0 && (
+        <p role="status" className="border-l-2 border-amber-600 bg-amber-50/60 px-4 py-3 text-sm text-amber-950">
+          {es ? 'No has indicado gastos operativos. Si continúas, se calcularán como cero.'
+            : 'No operating expenses entered. If you continue, they will count as zero.'}
+        </p>
+      )}
+      {previousBand && (
+        <div ref={question} role="group" aria-labelledby="range-question" tabIndex={-1}
+          className="scroll-mt-28 space-y-3 rounded-xl border border-line bg-ivory p-4 focus:outline-accent">
+          <p id="range-question">
+            {es
+              ? `Las ventas de ${formatEuros(totals.revenue, lang)} corresponden al rango ${suggested}, pero elegiste ${previousBand}. ¿Quieres actualizar el rango para seleccionar empresas comparables?`
+              : `Revenue of ${formatEuros(totals.revenue, lang)} falls in the ${suggested} range. You chose ${previousBand}. Update the range for comparable companies?`}
+          </p>
+          <div className="flex flex-wrap gap-2 text-sm">
+            <button type="button" className="rounded-full bg-accent px-4 py-2 text-ivory"
+              onClick={(event) => confirmBand(event.currentTarget.form, true)}>
+              {es ? 'Actualizar y continuar' : 'Update and continue'}
+            </button>
+            <button type="button" className="rounded-full border border-line bg-white px-4 py-2"
+              onClick={(event) => confirmBand(event.currentTarget.form, false)}>
+              {es ? 'Mantener el rango inicial' : 'Keep original range'}
+            </button>
+          </div>
         </div>
-        <div className="rounded-xl border border-line bg-white px-4 py-3">
-          <p className="text-xs uppercase tracking-[0.16em] text-mutedInk">{labels.ebit}</p>
-          <p className="mt-1 text-xl text-slateInk">{formatNumber(totals.ebit)}</p>
-        </div>
-        <div className="rounded-xl border border-line bg-white px-4 py-3">
-          <p className="text-xs uppercase tracking-[0.16em] text-mutedInk">{labels.ebitdaMargin}</p>
-          <p className="mt-1 text-xl text-slateInk">{formatPercentage(totals.ebitdaMargin)}</p>
-        </div>
-        <div className="rounded-xl border border-line bg-white px-4 py-3">
-          <p className="text-xs uppercase tracking-[0.16em] text-mutedInk">{labels.ebitMargin}</p>
-          <p className="mt-1 text-xl text-slateInk">{formatPercentage(totals.ebitMargin)}</p>
-        </div>
-      </div>
-    </div>
+      )}
+    </form>
   );
 }

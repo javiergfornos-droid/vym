@@ -6,6 +6,7 @@ type Props = {
   lang: Language;
   backHref?: string;
   nextHref?: string;
+  nextFormId?: string;
   step: number;
   total: number;
   mode?: 'full' | 'buttons' | 'meta';
@@ -13,7 +14,7 @@ type Props = {
 
 const withLang = (href: string, lang: Language) => `${href}${href.includes('?') ? '&' : '?'}lang=${lang}`;
 
-export function WizardBottomNav({ lang, backHref, nextHref, step, total, mode = 'full' }: Props) {
+export function WizardBottomNav({ lang, backHref, nextHref, nextFormId, step, total, mode = 'full' }: Props) {
   const t = labels[lang].wizard;
 
   const buttons = (
@@ -25,7 +26,11 @@ export function WizardBottomNav({ lang, backHref, nextHref, step, total, mode = 
       ) : (
         <span className="rounded-full border border-line px-6 py-3 font-editorial text-base text-mutedInk">{t.back}</span>
       )}
-      {nextHref ? (
+      {nextFormId ? (
+        <button type="submit" form={nextFormId} className="rounded-full bg-accent px-6 py-3 font-editorial text-base text-ivory">
+          {t.next}
+        </button>
+      ) : nextHref ? (
         <Link className="rounded-full bg-accent px-6 py-3 font-editorial text-base text-ivory" href={withLang(nextHref, lang)}>
           {t.next}
         </Link>

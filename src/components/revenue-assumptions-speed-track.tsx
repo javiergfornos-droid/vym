@@ -3,12 +3,15 @@
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 
 import { WizardStepShell } from '@/components/wizard-step-shell';
+import { decimalPlaces, unitLabel, type Unit } from '@/lib/financial-amounts';
 import { type Language } from '@/lib/i18n';
+import { restoreBalance, restoreIncome, type Balance, type Income } from '@/lib/statements';
 import { WIZARD_STORAGE_KEYS, readWizardStorage } from '@/lib/wizard-storage';
 
 type Props = {
   lang: Language;
-  unit?: string;
+  backHref: string;
+  unit: Unit;
 };
 
 type RevenueMode = 'initial-plus-growth' | 'year1-year5' | 'constant-5y' | 'benchmark-growth' | 'year-by-year-growth';
@@ -49,20 +52,6 @@ const formatDays = (value: number, lang: Language) =>
 
 const parseNumericInput = (value: string | undefined) => Number(value?.replace(',', '.') || 0);
 
-const UNIT_LABELS: Record<Language, Record<string, string>> = {
-  es: {
-    eur: 'Euros',
-    'k-eur': 'Miles de euros',
-    'm-eur': 'Millones de euros',
-  },
-  en: {
-    eur: 'Euros',
-    'k-eur': 'Thousands of euros',
-    'm-eur': 'Millions of euros',
-  },
-};
-
-const getUnitLabel = (unit: string | undefined, lang: Language) => UNIT_LABELS[lang][unit ?? 'eur'] ?? UNIT_LABELS[lang].eur;
 const getSentenceUnitLabel = (unitLabel: string) => `${unitLabel.charAt(0).toLocaleLowerCase()}${unitLabel.slice(1)}`;
 const normalizePercentageInput = (value: string) => value.replace(',', '.').replace(/^0+(?=\d)/, '');
 const parseNumericInputOrFallback = (value: string | undefined, fallback: number) => (value === undefined || value === '' ? fallback : parseNumericInput(value));
@@ -214,22 +203,6 @@ type RevenueAssumptionsTranslations = {
   amortizationQuestion: string;
 };
 
-type IncomeStatementStorage = {
-  sales?: string;
-  purchases?: string;
-  adminExpenses?: string;
-  personnelExpenses?: string;
-  amortizations?: string;
-  financialIncome?: string;
-  financialExpenses?: string;
-  corporateTax?: string;
-};
-
-type BalanceSheetStorage = {
-  assets?: string[];
-  liabilities?: string[];
-};
-
 type FastTrackBaseFinancials = {
   revenue: number;
   cogs: number;
@@ -258,17 +231,18 @@ type FastTrackBaseFinancials = {
 const readStatementValue = (value: string | undefined) => parseNumericInputOrFallback(value, 0);
 
 const getFastTrackBaseFinancials = (
-  incomeStatement: IncomeStatementStorage,
-  balanceSheet: BalanceSheetStorage,
+  incomeStatement: Partial<Income>,
+  balanceSheet: Partial<Balance>,
 ): FastTrackBaseFinancials => ({
   revenue: readStatementValue(incomeStatement.sales),
-  cogs: readStatementValue(incomeStatement.purchases),
-  administrativeExpenses: readStatementValue(incomeStatement.adminExpenses),
-  personnelExpenses: readStatementValue(incomeStatement.personnelExpenses),
-  depreciationAndAmortization: readStatementValue(incomeStatement.amortizations),
+  // The statement displays signed expenses; the projection model expects cost magnitudes.
+  cogs: Math.abs(readStatementValue(incomeStatement.purchases)),
+  administrativeExpenses: Math.abs(readStatementValue(incomeStatement.adminExpenses)),
+  personnelExpenses: Math.abs(readStatementValue(incomeStatement.personnelExpenses)),
+  depreciationAndAmortization: Math.abs(readStatementValue(incomeStatement.amortizations)),
   financialIncome: readStatementValue(incomeStatement.financialIncome),
-  financialExpenses: readStatementValue(incomeStatement.financialExpenses),
-  corporateTax: readStatementValue(incomeStatement.corporateTax),
+  financialExpenses: Math.abs(readStatementValue(incomeStatement.financialExpenses)),
+  corporateTax: Math.abs(readStatementValue(incomeStatement.corporateTax)),
   fixedAssets: readStatementValue(balanceSheet.assets?.[0]),
   intangibleAssets: readStatementValue(balanceSheet.assets?.[1]),
   longTermInvestments: readStatementValue(balanceSheet.assets?.[2]),
@@ -285,8 +259,9 @@ const getFastTrackBaseFinancials = (
   otherLiabilities: readStatementValue(balanceSheet.liabilities?.[6]),
 });
 
-export function RevenueAssumptionsSpeedTrack({ lang, unit }: Props) {
-  const selectedUnitLabel = getUnitLabel(unit, lang);
+export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
+  const selectedUnitLabel = unitLabel(unit, lang);
+  const historicalAmount = (value: number) => `${formatNumber(value, lang, decimalPlaces[unit])} ${selectedUnitLabel}`;
   const sentenceUnitLabel = getSentenceUnitLabel(selectedUnitLabel);
   const t: RevenueAssumptionsTranslations = {
     summary: { current: lang === 'es' ? 'Actual' : 'Current', assumption: lang === 'es' ? 'Hipótesis' : 'Assumption', benchmark: 'Benchmark', year5: lang === 'es' ? 'Año 5' : 'Year 5' },
@@ -468,8 +443,9 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit }: Props) {
   });
 
   useEffect(() => {
-    const incomeStatement = readWizardStorage<IncomeStatementStorage>(WIZARD_STORAGE_KEYS.incomeStatement, {});
-    const balanceSheet = readWizardStorage<BalanceSheetStorage>(WIZARD_STORAGE_KEYS.balanceSheet, {});
+    // A previous link can request a different display unit from either stored statement.
+    const incomeStatement = restoreIncome(readWizardStorage(WIZARD_STORAGE_KEYS.incomeStatement, {}), unit);
+    const balanceSheet = restoreBalance(readWizardStorage(WIZARD_STORAGE_KEYS.balanceSheet, {}), unit);
 
     const financials = getFastTrackBaseFinancials(incomeStatement, balanceSheet);
 
@@ -488,7 +464,7 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit }: Props) {
       accountsReceivable: financials.accountsReceivable,
       suppliers: financials.suppliers,
     });
-  }, []);
+  }, [unit]);
 
   const revenueProjectionYear5 = useMemo(() => {
     if (revenueMode === 'initial-plus-growth') return baseRevenue * (1 + parseNumericInput(revenueGrowth) / 100) ** 5;
@@ -573,7 +549,7 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit }: Props) {
 
   return (
     <WizardStepShell
-      backHref="/wizard/revenue-assumptions/mode"
+      backHref={backHref}
       description=""
       lang={lang}
       step={7}
@@ -733,7 +709,7 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit }: Props) {
                 <p>{t.labels.geography}</p>
               </>
             }
-            current={<p>{`${t.labels.currentRevenue}: ${formatUnitAmount(baseRevenue, lang, selectedUnitLabel)}`}</p>}
+            current={<p>{`${t.labels.currentRevenue}: ${historicalAmount(baseRevenue)}`}</p>}
             year5={<p>{`${t.labels.projectedYear5Revenue}: ${formatUnitAmount(revenueProjectionYear5WithAdditional, lang, selectedUnitLabel)}`}</p>}
           />
 
@@ -742,7 +718,7 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit }: Props) {
           </button>
           {showImpact && (
             <div className="rounded-xl border border-line p-3 font-editorial text-sm text-slateInk">
-              <p>{`${t.labels.baseRevenue}: ${formatUnitAmount(baseRevenue, lang, selectedUnitLabel)}`}</p>
+              <p>{`${t.labels.baseRevenue}: ${historicalAmount(baseRevenue)}`}</p>
               <p>{`${t.labels.year5Revenue}: ${formatUnitAmount(revenueProjectionYear5WithAdditional, lang, selectedUnitLabel)}`}</p>
               <p>{`${t.labels.impliedCagr}: ${impliedRevenueCagr === null ? '—' : `${formatNumber(impliedRevenueCagr, lang)}%`}`}</p>
               <p>{`${t.labels.benchmarkPosition}: ${revenueBenchmarkPosition}`}</p>
@@ -830,7 +806,7 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit }: Props) {
             }
             current={
               <>
-                <p>{`${t.labels.currentPurchases}: ${formatUnitAmount(baseFinancials.cogs, lang, selectedUnitLabel)}`}</p>
+                <p>{`${t.labels.currentPurchases}: ${historicalAmount(baseFinancials.cogs)}`}</p>
                 <p>{`${t.labels.purchasesRevenue}: ${formatNumber(purchasesRatioCurrent, lang)}%`}</p>
               </>
             }
@@ -923,7 +899,7 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit }: Props) {
             }
             current={
               <>
-                <p>{`${t.labels.currentAdmin}: ${formatUnitAmount(baseFinancials.administrativeExpenses, lang, selectedUnitLabel)}`}</p>
+                <p>{`${t.labels.currentAdmin}: ${historicalAmount(baseFinancials.administrativeExpenses)}`}</p>
                 <p>{`${t.labels.adminRevenue}: ${formatNumber(adminRatioCurrent, lang)}%`}</p>
               </>
             }
@@ -1049,7 +1025,7 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit }: Props) {
                 current={
                   <>
                     <p>{`${t.labels.currentFte}: ${formatNumber(currentFte, lang, 0)}`}</p>
-                    <p>{`${t.labels.currentPersonnelExpense}: ${formatUnitAmount(baseFinancials.personnelExpenses, lang, selectedUnitLabel)}`}</p>
+                    <p>{`${t.labels.currentPersonnelExpense}: ${historicalAmount(baseFinancials.personnelExpenses)}`}</p>
                     <p>{`${t.labels.currentCostPerEmployee}: ${new Intl.NumberFormat(lang === 'es' ? 'es-ES' : 'en-US').format(personnelCostPerEmployeeCurrent)}`}</p>
                   </>
                 }
@@ -1142,7 +1118,7 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit }: Props) {
                 }
                 current={
                   <>
-                    <p>{`${t.labels.currentPersonnelExpense}: ${formatUnitAmount(baseFinancials.personnelExpenses, lang, selectedUnitLabel)}`}</p>
+                    <p>{`${t.labels.currentPersonnelExpense}: ${historicalAmount(baseFinancials.personnelExpenses)}`}</p>
                     <p>{`${t.labels.currentPersonnelRevenue}: ${formatNumber(personnelRatioCurrent, lang)}%`}</p>
                   </>
                 }
@@ -1277,8 +1253,8 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit }: Props) {
             }
             current={
               <>
-                <p>{`${t.labels.currentFixedAssets}: ${formatUnitAmount(baseFinancials.fixedAssets, lang, selectedUnitLabel)}`}</p>
-                <p>{`${t.labels.currentIntangibleAssets}: ${formatUnitAmount(baseFinancials.intangibleAssets, lang, selectedUnitLabel)}`}</p>
+                <p>{`${t.labels.currentFixedAssets}: ${historicalAmount(baseFinancials.fixedAssets)}`}</p>
+                <p>{`${t.labels.currentIntangibleAssets}: ${historicalAmount(baseFinancials.intangibleAssets)}`}</p>
                 <p>{`${t.labels.fixedAssetsRevenue}: ${formatNumber(baseRevenue > 0 ? (baseFinancials.fixedAssets / baseRevenue) * 100 : 0, lang)}%`}</p>
                 <p>{`${t.labels.intangibleAssetsRevenue}: ${formatNumber(baseRevenue > 0 ? (baseFinancials.intangibleAssets / baseRevenue) * 100 : 0, lang)}%`}</p>
               </>
@@ -1322,8 +1298,8 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit }: Props) {
             }
             current={
               <>
-                <p>{`${t.labels.currentAmortization}: ${formatUnitAmount(currentAmortization, lang, selectedUnitLabel)}`}</p>
-                <p>{`${t.labels.currentAmortizableAssets}: ${formatUnitAmount(currentAmortizableAssets, lang, selectedUnitLabel)}`}</p>
+                <p>{`${t.labels.currentAmortization}: ${historicalAmount(currentAmortization)}`}</p>
+                <p>{`${t.labels.currentAmortizableAssets}: ${historicalAmount(currentAmortizableAssets)}`}</p>
                 <p>{`${t.labels.amortizationOverAmortizableAssets}: ${formatNumber(currentAmortizationRatio * 100, lang)}%`}</p>
                 <p>{`${t.labels.amortizationOverRevenue}: ${formatNumber(currentAmortizationRevenueRatio, lang)}%`}</p>
               </>
@@ -1349,7 +1325,7 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit }: Props) {
                 <p>{`${t.labels.calculatedCollectionDays}: ${formatDays(calculatedWorkingCapitalDays.collection, lang)}`}</p>
                 <p>{`${t.labels.calculatedInventoryDays}: ${formatDays(calculatedWorkingCapitalDays.inventory, lang)}`}</p>
                 <p>{`${t.labels.calculatedPaymentDays}: ${formatDays(calculatedWorkingCapitalDays.payment, lang)}`}</p>
-                <p>{`${t.labels.currentOperatingWorkingCapital}: ${formatUnitAmount(currentOperatingWorkingCapital, lang, selectedUnitLabel)}`}</p>
+                <p>{`${t.labels.currentOperatingWorkingCapital}: ${historicalAmount(currentOperatingWorkingCapital)}`}</p>
               </div>
             </div>
 

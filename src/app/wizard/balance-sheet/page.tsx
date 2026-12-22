@@ -1,28 +1,20 @@
 import { TopNav } from '@/components/top-nav';
 import { BalanceSheetForm } from '@/components/balance-sheet-form';
 import { WizardStepShell } from '@/components/wizard-step-shell';
-import { getLanguage } from '@/lib/i18n';
+import { getWizardContext, type WizardSearchParams } from '@/lib/wizard-query';
 
-type Props = { searchParams: { lang?: string; unit?: string } };
-
-const UNIT_LABELS: Record<string, string> = {
-  eur: 'Euros',
-  'k-eur': 'Miles de euros',
-  'm-eur': 'Millones de euros',
-};
+type Props = { searchParams: WizardSearchParams };
 
 export default function BalanceSheetPage({ searchParams }: Props) {
-  const lang = getLanguage(searchParams.lang);
-  const unitLabel = UNIT_LABELS[searchParams.unit ?? ''] ?? 'Euros';
+  const { lang, unit, fiscalYear, query } = getWizardContext(searchParams);
 
   const labels =
     lang === 'es'
       ? {
           title: 'Balance de situación',
-          description: 'Introduce el balance de situación manteniendo la estructura contable de activo, patrimonio neto y pasivo.',
+          description: `Introduce el activo, el patrimonio neto y el pasivo al cierre del ejercicio ${fiscalYear}.`,
           assets: 'Activo',
           equityAndLiabilities: 'Patrimonio neto y pasivo',
-          amount: 'Importe',
           totalAssets: 'Activo Total',
           totalEquityAndLiabilities: 'Patrimonio Neto y Pasivo Total',
           assetsItems: [
@@ -46,10 +38,9 @@ export default function BalanceSheetPage({ searchParams }: Props) {
         }
       : {
           title: 'Balance sheet',
-          description: 'Enter the balance sheet while preserving the assets and equity/liabilities structure.',
+          description: `Enter assets, equity and liabilities at the end of fiscal year ${fiscalYear}.`,
           assets: 'Assets',
           equityAndLiabilities: 'Equity and liabilities',
-          amount: 'Amount',
           totalAssets: 'Total Assets',
           totalEquityAndLiabilities: 'Total Equity and Liabilities',
           assetsItems: [
@@ -74,17 +65,19 @@ export default function BalanceSheetPage({ searchParams }: Props) {
 
   return (
     <>
-      <TopNav currentPath="/wizard/balance-sheet" lang={lang} />
+      <TopNav currentPath={`/wizard/balance-sheet?${query}`} lang={lang} />
       <WizardStepShell
-        backHref="/wizard/income-statement"
+        backHref={`/wizard/income-statement?${query}`}
         description={labels.description}
         lang={lang}
-        nextHref="/wizard/transition-assumptions"
+        nextFormId="balance-form"
         step={5}
         title={labels.title}
         total={7}
+        wide
       >
-        <BalanceSheetForm lang={lang} labels={labels} unitLabel={unitLabel} />
+        <BalanceSheetForm key={unit} lang={lang} labels={labels} unit={unit}
+          nextHref={`/wizard/transition-assumptions?${query}&lang=${lang}`} />
       </WizardStepShell>
     </>
   );

@@ -3,12 +3,13 @@ import { type Language } from '@/lib/i18n';
 
 type Props = {
   lang: Language;
+  backHref: string;
 };
 
-export function RevenueAssumptionsStepByStep({ lang }: Props) {
+export function RevenueAssumptionsStepByStep({ lang, backHref }: Props) {
   return (
     <WizardStepShell
-      backHref="/wizard/transition-assumptions"
+      backHref={backHref}
       description={
         lang === 'es'
           ? 'Primera pantalla de supuestos de ingresos: base para modelar crecimiento, precio y volumen.'

@@ -1,83 +1,69 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useId, useRef, useState } from 'react';
+import { formatAmount, parseAmount, type Unit } from '@/lib/financial-amounts';
+import type { Language } from '@/lib/i18n';
+import { signedExpense } from '@/lib/statements';
 
 type Props = {
-  lang: 'es' | 'en';
+  lang: Language;
+  unit: Unit;
   value: string;
   onChange: (value: string) => void;
-  className: string;
+  label: string;
+  expense?: boolean;
+  required?: boolean;
 };
 
-const getSeparators = (lang: 'es' | 'en') =>
-  lang === 'es' ? { decimal: ',', group: '.' } : { decimal: '.', group: ',' };
-
-const toCanonical = (rawInput: string) => {
-  const cleaned = rawInput.replace(/\s/g, '').replace(/[^\d.,]/g, '');
-  if (!cleaned) return '';
-
-  const lastDot = cleaned.lastIndexOf('.');
-  const lastComma = cleaned.lastIndexOf(',');
-  const decimalIndex = Math.max(lastDot, lastComma);
-
-  const integerPart = (decimalIndex >= 0 ? cleaned.slice(0, decimalIndex) : cleaned).replace(/\D/g, '');
-  const fractionPart = (decimalIndex >= 0 ? cleaned.slice(decimalIndex + 1) : '').replace(/\D/g, '');
-
-  const normalizedInteger = integerPart || '0';
-  return fractionPart ? `${normalizedInteger}.${fractionPart}` : normalizedInteger;
-};
-
-const formatForDisplay = (value: string, lang: 'es' | 'en') => {
-  if (!value) return '';
-
-  const numberValue = Number(value);
-  if (!Number.isFinite(numberValue)) return '';
-
-  const fractionDigits = value.includes('.') ? value.split('.')[1].length : 0;
-  return new Intl.NumberFormat(lang === 'es' ? 'es-ES' : 'en-US', {
-    minimumFractionDigits: fractionDigits,
-    maximumFractionDigits: fractionDigits,
-  }).format(numberValue);
-};
-
-const toLocaleEditable = (value: string, lang: 'es' | 'en') => {
-  const { decimal } = getSeparators(lang);
-  return decimal === ',' ? value.replace('.', ',') : value;
-};
-
-export function FormattedNumberInput({ lang, value, onChange, className }: Props) {
-  const [isFocused, setIsFocused] = useState(false);
-  const [text, setText] = useState('');
-
-  const displayValue = useMemo(() => {
-    if (isFocused) return text;
-    return formatForDisplay(value, lang);
-  }, [isFocused, lang, text, value]);
-
-  useEffect(() => {
-    if (!isFocused) {
-      setText(formatForDisplay(value, lang));
-    }
-  }, [isFocused, lang, value]);
+export function FormattedNumberInput({ lang, unit, value, onChange, label, expense, required }: Props) {
+  const id = useId();
+  const beforeEdit = useRef(value);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [showError, setShowError] = useState(false);
+  const invalid = draft !== null && parseAmount(draft, lang, unit) === null;
+  const missing = required && !value;
+  const error = invalid
+    ? lang === 'es' ? 'Revisa el importe. Ejemplo: 1.250,50' : 'Check the amount. Example: 1,250.50'
+    : missing ? lang === 'es' ? 'Introduce las ventas del ejercicio.' : 'Enter revenue for the year.' : '';
 
   return (
-    <input
-      className={className}
-      inputMode="decimal"
-      type="text"
-      value={displayValue}
-      onFocus={() => {
-        setIsFocused(true);
-        setText(toLocaleEditable(value, lang));
-      }}
-      onBlur={() => {
-        setIsFocused(false);
-      }}
-      onChange={(event) => {
-        const nextText = event.target.value;
-        setText(nextText);
-        onChange(toCanonical(nextText));
-      }}
-    />
+    <div className="min-w-0">
+      <input
+        id={id}
+        aria-label={label}
+        aria-invalid={Boolean(error && showError)}
+        aria-describedby={error && showError ? id + '-error' : undefined}
+        required={required}
+        ref={(input) => input?.setCustomValidity(error)}
+        className="w-full min-w-0 scroll-mt-28 rounded-lg border border-line bg-white px-2.5 py-2 text-right tabular-nums text-slateInk outline-none focus:border-accent focus:ring-2 focus:ring-accent/10 aria-invalid:border-red-700"
+        inputMode="decimal"
+        type="text"
+        value={draft ?? formatAmount(value, lang)}
+        onFocus={() => {
+          if (draft !== null) return;
+          beforeEdit.current = value;
+          setDraft(lang === 'es' ? value.replace('.', ',') : value);
+        }}
+        onInvalid={(event) => {
+          event.preventDefault();
+          setShowError(true);
+          if (event.currentTarget.form?.querySelector(':invalid') === event.currentTarget) event.currentTarget.focus();
+        }}
+        onBlur={() => {
+          if (invalid) setShowError(true);
+          else setDraft(null);
+        }}
+        onChange={(event) => {
+          const raw = event.target.value;
+          const parsed = parseAmount(raw, lang, unit);
+          setDraft(raw);
+          setShowError(false);
+          // A typo must not save a partial value (e.g. the first digit of "1o00").
+          if (parsed === null) onChange(beforeEdit.current);
+          else onChange(expense ? signedExpense(parsed) : parsed);
+        }}
+      />
+      {error && showError && <p id={id + '-error'} role="alert" className="mt-1 text-sm text-red-800">{error}</p>}
+    </div>
   );
 }
