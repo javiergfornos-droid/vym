@@ -1,12 +1,15 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { type FormEvent, useRef, useState } from 'react';
 
-import { WIZARD_STORAGE_KEYS, readWizardStorage, writeWizardStorage } from '@/lib/wizard-storage';
+import { useWizardValues } from '@/lib/use-wizard-values';
+import { WIZARD_STORAGE_KEYS } from '@/lib/wizard-storage';
 import { WizardResetActions } from './wizard-reset-actions';
 
 type Props = {
   lang: 'es' | 'en';
+  nextHref: string;
   labels: {
     companyName: string;
     website: string;
@@ -20,8 +23,11 @@ type Props = {
     single: string;
     multiple: string;
     sidebar: string;
+    requiredHint: string;
+    sectorError: string;
+    revenueError: string;
   };
-  revenueOptions: string[];
+  revenueOptions: readonly string[];
   provinces: string[];
   foundationYears: string[];
 };
@@ -50,16 +56,26 @@ const INITIAL_VALUES: CompanyFormValues = {
   businessType: '',
 };
 
-export function CompanyIdentificationForm({ lang, labels, revenueOptions, provinces, foundationYears }: Props) {
-  const [values, setValues] = useState<CompanyFormValues>(INITIAL_VALUES);
+export function CompanyIdentificationForm({ lang, labels, nextHref, revenueOptions, provinces, foundationYears }: Props) {
+  const router = useRouter();
+  const [values, setValues] = useWizardValues(WIZARD_STORAGE_KEYS.company, INITIAL_VALUES);
+  const [submitted, setSubmitted] = useState(false);
+  const sectorInput = useRef<HTMLInputElement>(null);
+  const firstBand = useRef<HTMLInputElement>(null);
+  const missingSector = !values.sector.trim();
+  const missingBand = !revenueOptions.includes(values.revenueBand);
+  const sectorError = submitted && missingSector;
+  const revenueError = submitted && missingBand;
 
-  useEffect(() => {
-    setValues(readWizardStorage(WIZARD_STORAGE_KEYS.company, INITIAL_VALUES));
-  }, []);
-
-  useEffect(() => {
-    writeWizardStorage(WIZARD_STORAGE_KEYS.company, values);
-  }, [values]);
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setSubmitted(true);
+    if (missingSector || missingBand) {
+      (missingSector ? sectorInput : firstBand).current?.focus();
+      return;
+    }
+    router.push(nextHref);
+  };
 
   const setField = <K extends keyof CompanyFormValues>(key: K, value: CompanyFormValues[K]) => {
     setValues((prev) => ({ ...prev, [key]: value }));
@@ -68,25 +84,34 @@ export function CompanyIdentificationForm({ lang, labels, revenueOptions, provin
   const isBusinessTypeSelected = (type: Exclude<BusinessType, ''>) => values.businessType === type;
 
   return (
-    <div className="space-y-6">
-      <WizardResetActions lang={lang} onClearScreen={() => setValues(INITIAL_VALUES)} />
+    <form id="company-form" noValidate onSubmit={handleSubmit} className="space-y-6 font-editorial">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-mutedInk">{labels.requiredHint}</p>
+        <WizardResetActions
+          lang={lang}
+          onClearScreen={() => {
+            setValues(INITIAL_VALUES);
+            setSubmitted(false);
+          }}
+        />
+      </div>
 
       <div className="grid gap-8 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">
           <div className="grid gap-4 md:grid-cols-3">
             <label className="md:col-span-2">
-              <span className="mb-2 block text-sm text-mutedInk">{labels.companyName}</span>
+              <span className="mb-2 block font-editorial text-sm text-mutedInk">{labels.companyName}</span>
               <input
-                className="w-full rounded-xl border border-line bg-ivory/60 px-4 py-3 text-slateInk outline-none transition focus:border-accent"
+                className="w-full rounded-xl border border-line bg-ivory/60 px-4 py-3 font-editorial text-slateInk outline-none transition focus:border-accent"
                 type="text"
                 value={values.companyName}
                 onChange={(event) => setField('companyName', event.target.value)}
               />
             </label>
             <label>
-              <span className="mb-2 block text-sm text-mutedInk">{labels.website}</span>
+              <span className="mb-2 block font-editorial text-sm text-mutedInk">{labels.website}</span>
               <input
-                className="w-full rounded-xl border border-line bg-ivory/60 px-4 py-3 text-slateInk outline-none transition focus:border-accent"
+                className="w-full rounded-xl border border-line bg-ivory/60 px-4 py-3 font-editorial text-slateInk outline-none transition focus:border-accent"
                 type="url"
                 value={values.website}
                 onChange={(event) => setField('website', event.target.value)}
@@ -96,30 +121,38 @@ export function CompanyIdentificationForm({ lang, labels, revenueOptions, provin
 
           <div className="grid gap-4 md:grid-cols-2">
             <label>
-              <span className="mb-2 block text-sm text-mutedInk">{labels.nace}</span>
+              <span className="mb-2 block font-editorial text-sm text-mutedInk">{labels.nace}</span>
               <input
-                className="w-full rounded-xl border border-line bg-ivory/60 px-4 py-3 text-slateInk outline-none transition focus:border-accent"
+                className="w-full rounded-xl border border-line bg-ivory/60 px-4 py-3 font-editorial text-slateInk outline-none transition focus:border-accent"
                 type="text"
                 value={values.nace}
                 onChange={(event) => setField('nace', event.target.value)}
               />
             </label>
-            <label>
-              <span className="mb-2 block text-sm text-mutedInk">{labels.sector}</span>
+            <div>
+              <label htmlFor="company-sector" className="mb-2 block font-editorial text-sm text-mutedInk">
+                {labels.sector} <span aria-hidden="true">*</span>
+              </label>
               <input
-                className="w-full rounded-xl border border-line bg-ivory/60 px-4 py-3 text-slateInk outline-none transition focus:border-accent"
+                ref={sectorInput}
+                id="company-sector"
+                required
+                aria-invalid={sectorError}
+                aria-describedby={sectorError ? 'sector-error' : undefined}
+                className="w-full scroll-mt-28 rounded-xl border border-line bg-ivory/60 px-4 py-3 font-editorial text-slateInk outline-none transition focus:border-accent aria-invalid:border-red-700 focus-visible:ring-2 focus-visible:ring-accent/30"
                 type="text"
                 value={values.sector}
                 onChange={(event) => setField('sector', event.target.value)}
               />
-            </label>
+              {sectorError && <p id="sector-error" role="alert" className="mt-2 text-sm text-red-800">{labels.sectorError}</p>}
+            </div>
           </div>
 
           <div className="grid gap-4 md:grid-cols-2">
             <label>
-              <span className="mb-2 block text-sm text-mutedInk">{labels.province}</span>
+              <span className="mb-2 block font-editorial text-sm text-mutedInk">{labels.province}</span>
               <select
-                className="w-full rounded-xl border border-line bg-ivory/60 px-4 py-3 text-slateInk outline-none transition focus:border-accent"
+                className="w-full rounded-xl border border-line bg-ivory/60 px-4 py-3 font-editorial text-slateInk outline-none transition focus:border-accent"
                 value={values.province}
                 onChange={(event) => setField('province', event.target.value)}
               >
@@ -132,33 +165,47 @@ export function CompanyIdentificationForm({ lang, labels, revenueOptions, provin
               </select>
             </label>
 
-            <div>
-              <span className="mb-2 block text-sm text-mutedInk">{labels.revenue}</span>
-              <div className="flex flex-wrap gap-2">
-                {revenueOptions.map((option) => {
-                  const active = values.revenueBand === option;
-                  return (
-                    <button
-                      key={option}
-                      className={`rounded-full px-4 py-2 text-sm transition ${
-                        active
-                          ? 'border border-accent bg-accent text-ivory'
-                          : 'border border-line text-slateInk hover:border-accent'
+            <div className="min-w-0">
+              <p id="revenue-label" className="mb-2 font-editorial text-sm text-mutedInk">
+                {labels.revenue} <span aria-hidden="true">*</span>
+              </p>
+              <div
+                role="radiogroup"
+                aria-required="true"
+                aria-invalid={revenueError}
+                aria-labelledby="revenue-label"
+                aria-describedby={revenueError ? 'revenue-error' : undefined}
+                className="flex flex-wrap gap-2"
+              >
+                {revenueOptions.map((option, index) => (
+                  <label key={option} className="relative cursor-pointer">
+                    <input
+                      ref={index === 0 ? firstBand : undefined}
+                      type="radio"
+                      name="revenueBand"
+                      required
+                      className="peer absolute inset-0 h-full w-full cursor-pointer scroll-mt-28 opacity-0"
+                      value={option}
+                      checked={values.revenueBand === option}
+                      onChange={() => setField('revenueBand', option)}
+                    />
+                    <span
+                      className={`block rounded-full border px-4 py-2 text-sm text-slateInk transition peer-hover:border-accent peer-checked:border-accent peer-checked:bg-accent peer-checked:text-ivory peer-focus-visible:ring-2 peer-focus-visible:ring-accent peer-focus-visible:ring-offset-2 ${
+                        revenueError ? 'border-red-700' : 'border-line'
                       }`}
-                      type="button"
-                      onClick={() => setField('revenueBand', option)}
                     >
                       {option}
-                    </button>
-                  );
-                })}
+                    </span>
+                  </label>
+                ))}
               </div>
+              {revenueError && <p id="revenue-error" role="alert" className="mt-2 text-sm text-red-800">{labels.revenueError}</p>}
             </div>
 
             <label>
-              <span className="mb-2 block text-sm text-mutedInk">{labels.foundingYear}</span>
+              <span className="mb-2 block font-editorial text-sm text-mutedInk">{labels.foundingYear}</span>
               <select
-                className="w-full rounded-xl border border-line bg-ivory/60 px-4 py-3 text-slateInk outline-none transition focus:border-accent"
+                className="w-full rounded-xl border border-line bg-ivory/60 px-4 py-3 font-editorial text-slateInk outline-none transition focus:border-accent"
                 value={values.foundingYear}
                 onChange={(event) => setField('foundingYear', event.target.value)}
               >
@@ -172,10 +219,10 @@ export function CompanyIdentificationForm({ lang, labels, revenueOptions, provin
             </label>
 
             <div>
-              <span className="mb-2 block text-sm text-mutedInk">{labels.businessType}</span>
+              <span className="mb-2 block font-editorial text-sm text-mutedInk">{labels.businessType}</span>
               <div className="flex flex-wrap gap-2">
                 <button
-                  className={`rounded-full px-4 py-2 text-sm transition ${
+                  className={`rounded-full px-4 py-2 font-editorial text-sm transition ${
                     isBusinessTypeSelected('single')
                       ? 'border border-accent bg-accent text-ivory'
                       : 'border border-line text-slateInk hover:border-accent'
@@ -186,7 +233,7 @@ export function CompanyIdentificationForm({ lang, labels, revenueOptions, provin
                   {labels.single}
                 </button>
                 <button
-                  className={`rounded-full px-4 py-2 text-sm transition ${
+                  className={`rounded-full px-4 py-2 font-editorial text-sm transition ${
                     isBusinessTypeSelected('multiple')
                       ? 'border border-accent bg-accent text-ivory'
                       : 'border border-line text-slateInk hover:border-accent'
@@ -201,8 +248,8 @@ export function CompanyIdentificationForm({ lang, labels, revenueOptions, provin
           </div>
         </div>
 
-        <aside className="h-fit rounded-2xl border border-line bg-ivory/70 p-5 text-sm leading-relaxed text-mutedInk">{labels.sidebar}</aside>
+        <aside className="h-fit rounded-2xl border border-line bg-ivory/70 p-5 font-editorial text-sm leading-relaxed text-mutedInk">{labels.sidebar}</aside>
       </div>
-    </div>
+    </form>
   );
 }
