@@ -16,9 +16,9 @@ export function RevenueAssumptionsStepByStep({ lang, backHref }: Props) {
           : 'First revenue assumptions screen: foundation for modeling growth, price, and volume.'
       }
       lang={lang}
-      step={7}
+      step={5}
       title={lang === 'es' ? 'Supuestos de ingresos' : 'Revenue assumptions'}
-      total={7}
+      total={5}
     >
       <p className="text-mutedInk">
         {lang === 'es' ? 'Placeholder para lógica de ingresos (fase 2).' : 'Placeholder for revenue logic (stage 2).'}

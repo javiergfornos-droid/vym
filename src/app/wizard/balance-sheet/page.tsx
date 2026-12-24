@@ -71,9 +71,9 @@ export default function BalanceSheetPage({ searchParams }: Props) {
         description={labels.description}
         lang={lang}
         nextFormId="balance-form"
-        step={5}
+        step={3}
         title={labels.title}
-        total={7}
+        total={5}
         wide
       >
         <BalanceSheetForm key={unit} lang={lang} labels={labels} unit={unit}

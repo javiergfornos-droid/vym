@@ -3,6 +3,9 @@
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 
 import { WizardStepShell } from '@/components/wizard-step-shell';
+import { OperatingProjection } from '@/components/operating-projection';
+import { projectOperations, type RevenueMode } from '@/lib/valuation/operations';
+import type { CostMode, PersonnelFteMode } from '@/lib/valuation/operating-costs';
 import { decimalPlaces, unitLabel, type Unit } from '@/lib/financial-amounts';
 import { type Language } from '@/lib/i18n';
 import { restoreBalance, restoreIncome, type Balance, type Income } from '@/lib/statements';
@@ -14,9 +17,6 @@ type Props = {
   unit: Unit;
 };
 
-type RevenueMode = 'initial-plus-growth' | 'year1-year5' | 'constant-5y' | 'benchmark-growth' | 'year-by-year-growth';
-type CostMode = 'keep-ratio' | 'constant-growth' | 'benchmark-growth' | 'converge-benchmark';
-type PersonnelFteMode = 'add-employees' | 'grow-cost-per-employee' | 'benchmark-cpe-growth' | 'inflation-cpe-growth';
 type CapexMode = 'investment-plan' | 'reinvest-maintain' | 'constant-ratio' | 'converge-benchmark-5y';
 type WorkingCapitalMode = 'confirmed' | 'manual';
 
@@ -36,13 +36,12 @@ const BENCHMARK_COLLECTION_DAYS = 60;
 const BENCHMARK_INVENTORY_DAYS = 45;
 const BENCHMARK_PAYMENT_DAYS = 50;
 
-const formatNumber = (value: number, lang: Language, max = 1) =>
-  new Intl.NumberFormat(lang === 'es' ? 'es-ES' : 'en-US', {
+const formatNumber = (value: number, lang: Language, max = 2) =>
+  !Number.isFinite(value) ? '—' : new Intl.NumberFormat(lang === 'es' ? 'es-ES' : 'en-US', {
+    useGrouping: 'always',
     minimumFractionDigits: 0,
     maximumFractionDigits: max,
   }).format(value);
-
-const formatUnitAmount = (value: number, lang: Language, unitLabel: string) => `${formatNumber(value, lang)} ${unitLabel}`;
 
 const formatDays = (value: number, lang: Language) =>
   new Intl.NumberFormat(lang === 'es' ? 'es-ES' : 'en-US', {
@@ -54,6 +53,7 @@ const parseNumericInput = (value: string | undefined) => Number(value?.replace('
 
 const getSentenceUnitLabel = (unitLabel: string) => `${unitLabel.charAt(0).toLocaleLowerCase()}${unitLabel.slice(1)}`;
 const normalizePercentageInput = (value: string) => value.replace(',', '.').replace(/^0+(?=\d)/, '');
+const readRate = (value: string) => /^[-+]?(?:\d+\.?\d*|\.\d+)$/.test(value.trim()) ? Number(value) : NaN;
 const parseNumericInputOrFallback = (value: string | undefined, fallback: number) => (value === undefined || value === '' ? fallback : parseNumericInput(value));
 const calculateDays = (numerator: number, denominator: number) => (denominator > 0 ? (numerator / denominator) * 365 : 0);
 
@@ -102,8 +102,9 @@ function PercentInput({
       {label}
       <span className="relative mt-1 block">
         <input
-          className="w-full rounded-lg border border-line px-3 py-2 pr-9 font-editorial"
+          className="w-full rounded-lg border border-line px-3 py-2 pr-9 font-editorial aria-invalid:border-red-700"
           inputMode="decimal"
+          aria-invalid={!Number.isFinite(readRate(value)) || readRate(value) < -100}
           onChange={(e) => onChange(normalizePercentageInput(e.target.value))}
           type="text"
           value={value}
@@ -144,7 +145,7 @@ function SummaryGrid({
         { label: labels.benchmark, content: benchmark },
         { label: labels.year5, content: year5 },
       ].map((item) => (
-        <div className="rounded-xl border border-line bg-ivory p-3" key={item.label}>
+        <div className="min-w-0 break-words rounded-xl border border-line bg-ivory p-3" key={item.label}>
           <p className="font-editorial text-sm text-mutedInk">{item.label}</p>
           <div className="mt-1 space-y-1 font-editorial text-sm text-slateInk">{item.content}</div>
         </div>
@@ -167,6 +168,7 @@ function OptionCard({
   return (
     <button
       className={`rounded-xl border p-3 text-left ${selected ? 'border-accent bg-ivory' : 'border-line bg-white'}`}
+      aria-pressed={selected}
       onClick={onClick}
       type="button"
     >
@@ -261,7 +263,10 @@ const getFastTrackBaseFinancials = (
 
 export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
   const selectedUnitLabel = unitLabel(unit, lang);
-  const historicalAmount = (value: number) => `${formatNumber(value, lang, decimalPlaces[unit])} ${selectedUnitLabel}`;
+  const amount = (value?: number) => value === undefined || !Number.isFinite(value)
+    ? '—' : `${formatNumber(value, lang, decimalPlaces[unit])} ${selectedUnitLabel}`;
+  const ratio = (value?: number, sales?: number) => value !== undefined && sales && sales > 0 && Number.isFinite(value / sales * 100)
+    ? `${formatNumber(value / sales * 100, lang)}%` : '—';
   const sentenceUnitLabel = getSentenceUnitLabel(selectedUnitLabel);
   const t: RevenueAssumptionsTranslations = {
     summary: { current: lang === 'es' ? 'Actual' : 'Current', assumption: lang === 'es' ? 'Hipótesis' : 'Assumption', benchmark: 'Benchmark', year5: lang === 'es' ? 'Año 5' : 'Year 5' },
@@ -302,16 +307,16 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
       currentCostPerEmployee: lang === 'es' ? 'Coste actual por empleado' : 'current cost per employee',
       benchmarkCostPerEmployee: lang === 'es' ? 'Coste por empleado de empresas comparables' : 'benchmark cost per employee',
       inflationRef: lang === 'es' ? 'Referencia de inflación 2%, si aplica' : 'inflation reference 2% if applicable',
-      year5Fte: lang === 'es' ? 'Ratio [Número de empleados/FTE] año en el año 5' : 'Year 5 FTE',
+      year5Fte: lang === 'es' ? 'Empleados en el año 5' : 'Year 5 FTE',
       year5CostPerEmployee: lang === 'es' ? 'Coste por empleado en el año 5' : 'Year 5 cost per employee',
       year5TotalPersonnelExpense: lang === 'es' ? 'Gasto total de personal en el año 5' : 'Year 5 total personnel expense',
       costPerEmployeeGrowth: lang === 'es' ? 'Crecimiento del coste por empleado' : 'cost-per-employee growth',
 
-      currentRatio: lang === 'es' ? 'Current ratio' : 'current ratio',
-      growthRate: lang === 'es' ? 'growth rate' : 'growth rate',
-      benchmarkPlusGrowth: lang === 'es' ? 'benchmark + benchmark growth' : 'benchmark + benchmark growth',
-      linearConvergenceXYears: lang === 'es' ? 'linear convergence in X years' : 'linear convergence in X years',
-      linearConvergence: lang === 'es' ? 'linear convergence' : 'linear convergence',
+      currentRatio: lang === 'es' ? 'Porcentaje actual sobre ventas' : 'current ratio',
+      growthRate: lang === 'es' ? 'Crecimiento anual' : 'growth rate',
+      benchmarkPlusGrowth: lang === 'es' ? 'Ratio sectorial y crecimiento anual' : 'Sector ratio and annual growth',
+      linearConvergenceXYears: lang === 'es' ? 'Años hasta la referencia sectorial' : 'Years to sector benchmark',
+      linearConvergence: lang === 'es' ? 'Convergencia lineal' : 'linear convergence',
       benchmarkPurchasesRevenue: lang === 'es' ? 'Ratio [Compras/Ventas] de empresas comparables' : 'benchmark Purchases / Revenue',
       year5Purchases: lang === 'es' ? 'Compras en el año 5' : 'Year 5 purchases',
       year5PurchasesRevenue: lang === 'es' ? 'Ratio [Compras/Ventas] en el año 5' : 'Year 5 Purchases / Revenue',
@@ -333,7 +338,6 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
       year5FixedRevenue: lang === 'es' ? 'Ratio [Activo Fijo/Ventas] en el año 5' : 'year 5 fixed assets / revenue',
       year5IntangibleRevenue: lang === 'es' ? 'Ratio [Activo Intangible/Ventas] en el año 5' : 'year 5 intangible assets / revenue',
       benchmarkGrowthLast3y: lang === 'es' ? 'Crecimiento del benchmark en los últimos 3 años' : 'benchmark growth over the last 3 years',
-      annualGrowthLabel: lang === 'es' ? 'Crecimiento anual %' : 'annual growth %',
       xYears: lang === 'es' ? 'X años' : 'X years',
       yearLabel: lang === 'es' ? 'Año' : 'Year',
       fixedAssets: lang === 'es' ? 'Activo Fijo' : 'Fixed Assets',
@@ -398,7 +402,6 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
   const [showImpact, setShowImpact] = useState(false);
 
   const [revenueMode, setRevenueMode] = useState<RevenueMode>('initial-plus-growth');
-  const [baseRevenue, setBaseRevenue] = useState(0);
   const [revenueGrowth, setRevenueGrowth] = useState('8');
   const [yearByYearGrowthRates, setYearByYearGrowthRates] = useState(['8', '8', '8', '8', '8']);
   const [year1Revenue, setYear1Revenue] = useState(0);
@@ -407,22 +410,22 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
   const [additionalRevenueAmount, setAdditionalRevenueAmount] = useState(0);
 
   const [purchasesMode, setPurchasesMode] = useState<CostMode>('keep-ratio');
-  const [purchasesGrowth, setPurchasesGrowth] = useState(3);
+  const [purchasesGrowth, setPurchasesGrowth] = useState('3');
   const [purchasesConvergeYears, setPurchasesConvergeYears] = useState(3);
 
   const [adminMode, setAdminMode] = useState<CostMode>('keep-ratio');
-  const [adminGrowth, setAdminGrowth] = useState(3);
+  const [adminGrowth, setAdminGrowth] = useState('3');
   const [adminConvergeYears, setAdminConvergeYears] = useState(3);
 
   const [useFtePath, setUseFtePath] = useState(false);
   const [personnelMode, setPersonnelMode] = useState<CostMode>('keep-ratio');
-  const [personnelGrowth, setPersonnelGrowth] = useState(3);
+  const [personnelGrowth, setPersonnelGrowth] = useState('3');
   const [personnelConvergeYears, setPersonnelConvergeYears] = useState(3);
 
   const [currentFte, setCurrentFte] = useState(CURRENT_FTE);
   const [fteMode, setFteMode] = useState<PersonnelFteMode>('add-employees');
   const [additionalEmployees, setAdditionalEmployees] = useState([5, 5, 5, 5, 5]);
-  const [costPerEmployeeGrowth, setCostPerEmployeeGrowth] = useState(3);
+  const [costPerEmployeeGrowth, setCostPerEmployeeGrowth] = useState('3');
 
   const [capexMode, setCapexMode] = useState<CapexMode>('investment-plan');
   const [fixedPlan, setFixedPlan] = useState([5, 5, 5, 5, 5]);
@@ -433,6 +436,7 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
 
   const [workingCapitalMode, setWorkingCapitalMode] = useState<WorkingCapitalMode>('confirmed');
   const [manualWorkingCapitalDays, setManualWorkingCapitalDays] = useState({ collection: '', inventory: '', payment: '' });
+  const [loaded, setLoaded] = useState(false);
   const [baseFinancials, setBaseFinancials] = useState<FastTrackBaseFinancials>(() => getFastTrackBaseFinancials({}, {}));
   const [workingCapitalInputs, setWorkingCapitalInputs] = useState({
     revenue: 0,
@@ -450,9 +454,9 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
     const financials = getFastTrackBaseFinancials(incomeStatement, balanceSheet);
 
     setBaseFinancials(financials);
-    setBaseRevenue(financials.revenue);
-    setYear1Revenue(financials.revenue * 1.08);
-    setYear5RevenueTarget(financials.revenue * 1.08 ** 5);
+    setLoaded(true);
+    setYear1Revenue(Number((financials.revenue * 1.08).toFixed(decimalPlaces[unit])));
+    setYear5RevenueTarget(Number((financials.revenue * 1.08 ** 5).toFixed(decimalPlaces[unit])));
     setConstantRevenue(financials.revenue);
     setFixedRatio(financials.revenue > 0 ? (financials.fixedAssets / financials.revenue) * 100 : 0);
     setIntangibleRatio(financials.revenue > 0 ? (financials.intangibleAssets / financials.revenue) * 100 : 0);
@@ -466,42 +470,44 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
     });
   }, [unit]);
 
-  const revenueProjectionYear5 = useMemo(() => {
-    if (revenueMode === 'initial-plus-growth') return baseRevenue * (1 + parseNumericInput(revenueGrowth) / 100) ** 5;
-    if (revenueMode === 'year1-year5') return year5RevenueTarget;
-    if (revenueMode === 'benchmark-growth') return baseRevenue * (1 + BENCHMARK_RATE / 100) ** 5;
-    if (revenueMode === 'year-by-year-growth') {
-      return yearByYearGrowthRates.reduce((revenue, growthRate) => revenue * (1 + parseNumericInput(growthRate) / 100), baseRevenue);
-    }
-    return constantRevenue;
-  }, [revenueMode, baseRevenue, revenueGrowth, year5RevenueTarget, constantRevenue, yearByYearGrowthRates]);
-
-  const revenueProjectionYear5WithAdditional = revenueProjectionYear5 + additionalRevenueAmount;
+  const baseRevenue = baseFinancials.revenue;
+  const eurosPerUnit = { eur: 1, 'k-eur': 1_000, 'm-eur': 1_000_000 }[unit];
+  const benchmarkEmployeeCost = BENCHMARK_PEOPLE_COST / eurosPerUnit;
+  const forecast = projectOperations(baseFinancials, {
+    sales: {
+      mode: revenueMode, growth: readRate(revenueGrowth), rates: yearByYearGrowthRates.map(readRate),
+      firstYear: year1Revenue, target: year5RevenueTarget, constant: constantRevenue, additional: additionalRevenueAmount,
+    },
+    benchmarkGrowth: BENCHMARK_RATE,
+    purchases: { mode: purchasesMode, growth: readRate(purchasesGrowth), convergeYears: purchasesConvergeYears, benchmarkRatio: BENCHMARK_PURCHASES_RATIO },
+    admin: { mode: adminMode, growth: readRate(adminGrowth), convergeYears: adminConvergeYears, benchmarkRatio: BENCHMARK_ADMIN_RATIO },
+    personnel: { mode: personnelMode, growth: readRate(personnelGrowth), convergeYears: personnelConvergeYears, benchmarkRatio: BENCHMARK_PERSONNEL_RATIO },
+    payroll: useFtePath ? {
+      mode: fteMode, currentFte, additionalEmployees, growth: readRate(costPerEmployeeGrowth),
+      benchmarkCost: benchmarkEmployeeCost, inflation: INFLATION_REF,
+    } : undefined,
+  });
+  const salesYear5 = forecast.revenue?.[4];
   const currentAmortization = baseFinancials.depreciationAndAmortization;
   const currentAmortizableAssets = baseFinancials.fixedAssets + baseFinancials.intangibleAssets;
   const currentAmortizationRatio = currentAmortizableAssets > 0 ? currentAmortization / currentAmortizableAssets : 0;
   const currentAmortizationRevenueRatio = baseRevenue > 0 ? (currentAmortization / baseRevenue) * 100 : 0;
   const projectedYear5AmortizableAssets = currentAmortizableAssets + fixedPlan.reduce((a, b) => a + b, 0) + intangiblePlan.reduce((a, b) => a + b, 0);
   const projectedYear5Amortization = projectedYear5AmortizableAssets * currentAmortizationRatio;
-  const year5AmortizationRevenueRatio = revenueProjectionYear5WithAdditional > 0 ? (projectedYear5Amortization / revenueProjectionYear5WithAdditional) * 100 : 0;
   const benchmarkAmortizationRevenueRatio = currentAmortizationRevenueRatio;
 
   const impliedRevenueCagr = useMemo(() => {
-    if (baseRevenue <= 0 || revenueProjectionYear5WithAdditional <= 0) return null;
-    return (Math.pow(revenueProjectionYear5WithAdditional / baseRevenue, 1 / 5) - 1) * 100;
-  }, [baseRevenue, revenueProjectionYear5WithAdditional]);
+    if (baseRevenue <= 0 || salesYear5 === undefined) return null;
+    return (Math.pow(salesYear5 / baseRevenue, 1 / 5) - 1) * 100;
+  }, [baseRevenue, salesYear5]);
 
   const revenueBenchmarkPosition = useMemo(() => {
-    if (impliedRevenueCagr === null) return lang === 'es' ? 'en línea' : 'in line';
+    if (impliedRevenueCagr === null) return '—';
     if (Math.abs(impliedRevenueCagr - BENCHMARK_RATE) < 0.2) return lang === 'es' ? 'en línea' : 'in line';
     return impliedRevenueCagr > BENCHMARK_RATE ? (lang === 'es' ? 'por encima' : 'above') : lang === 'es' ? 'por debajo' : 'below';
   }, [impliedRevenueCagr, lang]);
 
-  const purchasesRatioCurrent = baseRevenue > 0 ? (baseFinancials.cogs / baseRevenue) * 100 : 0;
-  const adminRatioCurrent = baseRevenue > 0 ? (baseFinancials.administrativeExpenses / baseRevenue) * 100 : 0;
-  const personnelRatioCurrent = baseRevenue > 0 ? (baseFinancials.personnelExpenses / baseRevenue) * 100 : 0;
-
-  const personnelCostPerEmployeeCurrent = baseFinancials.personnelExpenses / Math.max(currentFte, 1);
+  const personnelCostPerEmployeeCurrent = currentFte > 0 ? baseFinancials.personnelExpenses / currentFte : undefined;
 
   const calculatedWorkingCapitalDays = useMemo(
     () => ({
@@ -530,7 +536,7 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
   const impliedPolicyFlags = useMemo(() => {
     const flags: string[] = [];
     if (impliedRevenueCagr !== null && impliedRevenueCagr < 0) {
-      flags.push('Revenue implied CAGR is negative. [APPROVAL REQUIRED]');
+      flags.push(lang === 'es' ? 'Las ventas proyectadas del año 5 son inferiores a las actuales. Revisa si es lo previsto.' : 'Year 5 sales are below current sales. Check that this is intentional.');
     }
     if (purchasesMode === 'converge-benchmark' && BENCHMARK_PURCHASES_RATIO < 0) {
       flags.push('Purchases benchmark convergence result is negative. [APPROVAL REQUIRED]');
@@ -545,16 +551,16 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
       flags.push('CAPEX benchmark convergence result is negative. [APPROVAL REQUIRED]');
     }
     return flags;
-  }, [adminMode, capexMode, impliedRevenueCagr, personnelMode, purchasesMode, useFtePath]);
+  }, [lang, adminMode, capexMode, impliedRevenueCagr, personnelMode, purchasesMode, useFtePath]);
 
   return (
     <WizardStepShell
       backHref={backHref}
       description=""
       lang={lang}
-      step={7}
+      step={5}
       title={t.revenueTitle}
-      total={7}
+      total={5}
     >
       <div className="space-y-5">
         <SectionCard title={t.revenueTitle}>
@@ -619,7 +625,7 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
             {revenueMode === 'year1-year5' && (
               <>
                 <label className="font-editorial text-sm text-mutedInk">
-                  Valor inicial en Año 1 + valor final en Año 5
+                  {lang === 'es' ? 'Ventas año 1' : 'Year 1 revenue'}
                   <input
                     className="no-spinner mt-1 w-full rounded-lg border border-line px-3 py-2 font-editorial"
                     onChange={(e) => setYear1Revenue(Number(e.target.value) || 0)}
@@ -640,7 +646,7 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
             )}
             {revenueMode === 'constant-5y' && (
               <label className="font-editorial text-sm text-mutedInk">
-                constant value
+                {lang === 'es' ? 'Ventas anuales constantes' : 'Constant annual revenue'}
                 <input
                   className="no-spinner mt-1 w-full rounded-lg border border-line px-3 py-2 font-editorial"
                   onChange={(e) => setConstantRevenue(Number(e.target.value) || 0)}
@@ -664,6 +670,19 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
               ))}
           </div>
 
+          {revenueMode === 'year1-year5' && (
+            <p className="text-sm text-mutedInk">
+              {lang === 'es'
+                ? 'Entre los años 1 y 5 se aplica un crecimiento compuesto constante. Si un extremo es cero, el cambio es lineal.'
+                : 'Growth compounds at a constant rate from Year 1 to Year 5. If either endpoint is zero, the change is linear.'}
+            </p>
+          )}
+          {!forecast.revenue && (
+            <p role="alert" className="text-sm text-red-800">
+              {lang === 'es' ? 'Revisa las ventas y las tasas. Los importes deben ser positivos o cero y el crecimiento no puede ser inferior al −100 %.'
+                : 'Check sales and growth rates. Amounts cannot be negative and growth cannot be below −100%.'}
+            </p>
+          )}
           <div className="rounded-xl border border-line bg-white p-3">
             <p className="font-editorial text-lg text-slateInk">{t.addLinesQuestion}</p>
             <p className="font-editorial text-sm text-mutedInk">
@@ -676,7 +695,7 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
               <input
                 className="no-spinner mt-1 w-full rounded-lg border border-line px-3 py-2 font-editorial"
                 min={0}
-                onChange={(e) => setAdditionalRevenueAmount(Math.max(0, Number(e.target.value) || 0))}
+                onChange={(e) => setAdditionalRevenueAmount(Number(e.target.value))}
                 type="number"
                 value={additionalRevenueAmount}
               />
@@ -694,12 +713,12 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
             labels={t.summary}
             assumption={
               <>
-                {revenueMode === 'initial-plus-growth' && <p>{`${t.labels.annualGrowth}: ${formatNumber(parseNumericInput(revenueGrowth), lang)}%`}</p>}
-                {revenueMode === 'year1-year5' && <p>{`or implied CAGR: ${formatNumber(impliedRevenueCagr ?? 0, lang)}%`}</p>}
-                {revenueMode === 'constant-5y' && <p>{`or constant value: ${formatUnitAmount(constantRevenue, lang, selectedUnitLabel)}`}</p>}
+                {revenueMode === 'initial-plus-growth' && <p>{`${t.labels.annualGrowth}: ${formatNumber(readRate(revenueGrowth), lang)}%`}</p>}
+                {revenueMode === 'year1-year5' && <p>{`${t.labels.impliedCagr}: ${impliedRevenueCagr === null ? '—' : formatNumber(impliedRevenueCagr, lang) + '%'}`}</p>}
+                {revenueMode === 'constant-5y' && <p>{`${lang === 'es' ? 'Ventas anuales' : 'Annual revenue'}: ${amount(constantRevenue)}`}</p>}
                 {revenueMode === 'benchmark-growth' && <p>{`Benchmark ${t.labels.annualGrowth.toLowerCase()}: ${formatNumber(BENCHMARK_RATE, lang)}%`}</p>}
                 {revenueMode === 'year-by-year-growth' && <p>{lang === 'es' ? 'crecimientos año a año' : 'year-by-year growth'}</p>}
-                <p>{`${t.labels.additionalRevenue}: ${formatUnitAmount(additionalRevenueAmount, lang, selectedUnitLabel)}`}</p>
+                <p>{`${t.labels.additionalRevenue}: ${amount(additionalRevenueAmount)}`}</p>
               </>
             }
             benchmark={
@@ -709,8 +728,8 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
                 <p>{t.labels.geography}</p>
               </>
             }
-            current={<p>{`${t.labels.currentRevenue}: ${historicalAmount(baseRevenue)}`}</p>}
-            year5={<p>{`${t.labels.projectedYear5Revenue}: ${formatUnitAmount(revenueProjectionYear5WithAdditional, lang, selectedUnitLabel)}`}</p>}
+            current={<p>{`${t.labels.currentRevenue}: ${amount(baseRevenue)}`}</p>}
+            year5={<p>{`${t.labels.projectedYear5Revenue}: ${amount(salesYear5)}`}</p>}
           />
 
           <button className="rounded-full bg-accent px-5 py-2 font-editorial text-sm text-ivory" onClick={() => setShowImpact(true)} type="button">
@@ -718,8 +737,8 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
           </button>
           {showImpact && (
             <div className="rounded-xl border border-line p-3 font-editorial text-sm text-slateInk">
-              <p>{`${t.labels.baseRevenue}: ${historicalAmount(baseRevenue)}`}</p>
-              <p>{`${t.labels.year5Revenue}: ${formatUnitAmount(revenueProjectionYear5WithAdditional, lang, selectedUnitLabel)}`}</p>
+              <p>{`${t.labels.baseRevenue}: ${amount(baseRevenue)}`}</p>
+              <p>{`${t.labels.year5Revenue}: ${amount(salesYear5)}`}</p>
               <p>{`${t.labels.impliedCagr}: ${impliedRevenueCagr === null ? '—' : `${formatNumber(impliedRevenueCagr, lang)}%`}`}</p>
               <p>{`${t.labels.benchmarkPosition}: ${revenueBenchmarkPosition}`}</p>
             </div>
@@ -754,8 +773,8 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
               selected={purchasesMode === 'benchmark-growth'}
               subtext={
                 lang === 'es'
-                  ? 'Aplicaremos el nivel del benchmark y la tasa de crecimiento observada en los últimos 3 años.'
-                  : 'We will apply the benchmark level and the growth rate observed over the last 3 years.'
+                  ? 'Aplicamos el porcentaje sectorial a las ventas históricas y hacemos crecer ese gasto a la tasa anual de referencia.'
+                  : 'We apply the sector ratio to historical sales and grow that cost at the annual benchmark rate.'
               }
               title={lang === 'es' ? 'Usar benchmark sectorial y su crecimiento reciente' : 'Use the sector benchmark and its recent growth'}
             />
@@ -771,18 +790,15 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
             />
           </div>
           {purchasesMode === 'constant-growth' && (
-            <label className="block text-sm text-mutedInk">
-              {t.labels.annualGrowthLabel}
-              <input className="no-spinner mt-1 w-full rounded-lg border border-line px-3 py-2" onChange={(e) => setPurchasesGrowth(Number(e.target.value) || 0)} type="number" value={purchasesGrowth} />
-            </label>
+            <PercentInput label={t.labels.annualGrowth} onChange={setPurchasesGrowth} value={purchasesGrowth} />
           )}
           {purchasesMode === 'converge-benchmark' && (
             <label className="block text-sm text-mutedInk">
               {t.labels.xYears}
               <input
                 className="no-spinner mt-1 w-full rounded-lg border border-line px-3 py-2"
-                min={1}
-                onChange={(e) => setPurchasesConvergeYears(Math.max(1, Number(e.target.value) || 1))}
+                min={1} max={5} step={1}
+                onChange={(e) => setPurchasesConvergeYears(Number(e.target.value))}
                 type="number"
                 value={purchasesConvergeYears}
               />
@@ -792,9 +808,9 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
             labels={t.summary}
             assumption={
               <>
-                {purchasesMode === 'keep-ratio' && <p>{`${t.labels.currentRatio}: ${formatNumber(purchasesRatioCurrent, lang)}%`}</p>}
-                {purchasesMode === 'constant-growth' && <p>{`${t.labels.growthRate}: ${formatNumber(purchasesGrowth, lang)}%`}</p>}
-                {purchasesMode === 'benchmark-growth' && <p>{`${t.labels.benchmarkPlusGrowth}: ${formatNumber(BENCHMARK_PURCHASES_RATIO, lang)}% + ${formatNumber(BENCHMARK_RATE, lang)}%`}</p>}
+                {purchasesMode === 'keep-ratio' && <p>{`${t.labels.currentRatio}: ${ratio(baseFinancials.cogs, baseRevenue)}`}</p>}
+                {purchasesMode === 'constant-growth' && <p>{`${t.labels.growthRate}: ${formatNumber(readRate(purchasesGrowth), lang)}%`}</p>}
+                {purchasesMode === 'benchmark-growth' && <p>{`${t.labels.benchmarkPlusGrowth}: ${formatNumber(BENCHMARK_PURCHASES_RATIO, lang)}% · ${formatNumber(BENCHMARK_RATE, lang)}%`}</p>}
                 {purchasesMode === 'converge-benchmark' && <p>{`${t.labels.linearConvergenceXYears}: ${purchasesConvergeYears}`}</p>}
               </>
             }
@@ -806,14 +822,14 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
             }
             current={
               <>
-                <p>{`${t.labels.currentPurchases}: ${historicalAmount(baseFinancials.cogs)}`}</p>
-                <p>{`${t.labels.purchasesRevenue}: ${formatNumber(purchasesRatioCurrent, lang)}%`}</p>
+                <p>{`${t.labels.currentPurchases}: ${amount(baseFinancials.cogs)}`}</p>
+                <p>{`${t.labels.purchasesRevenue}: ${ratio(baseFinancials.cogs, baseRevenue)}`}</p>
               </>
             }
             year5={
               <>
-                <p>{`${t.labels.year5Purchases}: ${formatUnitAmount(baseFinancials.cogs * 1.1, lang, selectedUnitLabel)}`}</p>
-                <p>{`${t.labels.year5PurchasesRevenue}: ${formatNumber(BENCHMARK_PURCHASES_RATIO, lang)}%`}</p>
+                <p>{`${t.labels.year5Purchases}: ${amount(forecast.cogs?.[4])}`}</p>
+                <p>{`${t.labels.year5PurchasesRevenue}: ${ratio(forecast.cogs?.[4], salesYear5)}`}</p>
               </>
             }
           />
@@ -847,8 +863,8 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
               selected={adminMode === 'benchmark-growth'}
               subtext={
                 lang === 'es'
-                  ? 'Aplicaremos el nivel del benchmark y la tasa de crecimiento observada en los últimos 3 años.'
-                  : 'We will apply the benchmark level and the growth rate observed over the last 3 years.'
+                  ? 'Aplicamos el porcentaje sectorial a las ventas históricas y hacemos crecer ese gasto a la tasa anual de referencia.'
+                  : 'We apply the sector ratio to historical sales and grow that cost at the annual benchmark rate.'
               }
               title={lang === 'es' ? 'Usar benchmark sectorial y su crecimiento reciente' : 'Use the sector benchmark and its recent growth'}
             />
@@ -864,18 +880,15 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
             />
           </div>
           {adminMode === 'constant-growth' && (
-            <label className="block text-sm text-mutedInk">
-              {t.labels.annualGrowthLabel}
-              <input className="no-spinner mt-1 w-full rounded-lg border border-line px-3 py-2" onChange={(e) => setAdminGrowth(Number(e.target.value) || 0)} type="number" value={adminGrowth} />
-            </label>
+            <PercentInput label={t.labels.annualGrowth} onChange={setAdminGrowth} value={adminGrowth} />
           )}
           {adminMode === 'converge-benchmark' && (
             <label className="block text-sm text-mutedInk">
               {t.labels.xYears}
               <input
                 className="no-spinner mt-1 w-full rounded-lg border border-line px-3 py-2"
-                min={1}
-                onChange={(e) => setAdminConvergeYears(Math.max(1, Number(e.target.value) || 1))}
+                min={1} max={5} step={1}
+                onChange={(e) => setAdminConvergeYears(Number(e.target.value))}
                 type="number"
                 value={adminConvergeYears}
               />
@@ -885,9 +898,9 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
             labels={t.summary}
             assumption={
               <>
-                {adminMode === 'keep-ratio' && <p>{`${t.labels.currentRatio}: ${formatNumber(adminRatioCurrent, lang)}%`}</p>}
-                {adminMode === 'constant-growth' && <p>{`${t.labels.growthRate}: ${formatNumber(adminGrowth, lang)}%`}</p>}
-                {adminMode === 'benchmark-growth' && <p>{`${t.labels.benchmarkPlusGrowth}: ${formatNumber(BENCHMARK_ADMIN_RATIO, lang)}% + ${formatNumber(BENCHMARK_RATE, lang)}%`}</p>}
+                {adminMode === 'keep-ratio' && <p>{`${t.labels.currentRatio}: ${ratio(baseFinancials.administrativeExpenses, baseRevenue)}`}</p>}
+                {adminMode === 'constant-growth' && <p>{`${t.labels.growthRate}: ${formatNumber(readRate(adminGrowth), lang)}%`}</p>}
+                {adminMode === 'benchmark-growth' && <p>{`${t.labels.benchmarkPlusGrowth}: ${formatNumber(BENCHMARK_ADMIN_RATIO, lang)}% · ${formatNumber(BENCHMARK_RATE, lang)}%`}</p>}
                 {adminMode === 'converge-benchmark' && <p>{`${t.labels.linearConvergence}: ${adminConvergeYears} ${lang === 'es' ? 'años' : 'years'}`}</p>}
               </>
             }
@@ -899,14 +912,14 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
             }
             current={
               <>
-                <p>{`${t.labels.currentAdmin}: ${historicalAmount(baseFinancials.administrativeExpenses)}`}</p>
-                <p>{`${t.labels.adminRevenue}: ${formatNumber(adminRatioCurrent, lang)}%`}</p>
+                <p>{`${t.labels.currentAdmin}: ${amount(baseFinancials.administrativeExpenses)}`}</p>
+                <p>{`${t.labels.adminRevenue}: ${ratio(baseFinancials.administrativeExpenses, baseRevenue)}`}</p>
               </>
             }
             year5={
               <>
-                <p>{`${t.labels.year5AdminExpenses}: ${formatUnitAmount(baseFinancials.administrativeExpenses * 1.1, lang, selectedUnitLabel)}`}</p>
-                <p>{`${t.labels.year5AdminRevenue}: ${formatNumber(BENCHMARK_ADMIN_RATIO, lang)}%`}</p>
+                <p>{`${t.labels.year5AdminExpenses}: ${amount(forecast.administrativeExpenses?.[4])}`}</p>
+                <p>{`${t.labels.year5AdminRevenue}: ${ratio(forecast.administrativeExpenses?.[4], salesYear5)}`}</p>
               </>
             }
           />
@@ -928,7 +941,7 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
             <>
               <label className="block text-sm text-mutedInk">
                 {t.labels.currentFte}
-                <input className="no-spinner mt-1 w-full rounded-lg border border-line px-3 py-2" min={1} onChange={(e) => setCurrentFte(Math.max(1, Number(e.target.value) || 1))} type="number" value={currentFte} />
+                <input className="no-spinner mt-1 w-full rounded-lg border border-line px-3 py-2" min={1} onChange={(e) => setCurrentFte(Number(e.target.value))} type="number" value={currentFte} />
               </label>
               <div className="grid gap-2">
                 <OptionCard
@@ -956,7 +969,7 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
                   selected={fteMode === 'benchmark-cpe-growth'}
                   subtext={
                     lang === 'es'
-                      ? 'Aplicaremos la referencia sectorial de coste por empleado para proyectar su evolución.'
+                      ? 'Partimos del coste sectorial por empleado y aplicamos la tasa anual de referencia.'
                       : 'We will apply the sector reference for cost per employee to project its evolution.'
                   }
                   title={lang === 'es' ? 'Usar benchmark para el crecimiento del coste por empleado' : 'Use a benchmark for cost-per-employee growth'}
@@ -996,44 +1009,36 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
                 </div>
               )}
               {fteMode === 'grow-cost-per-employee' && (
-                <label className="block text-sm text-mutedInk">
-                  {t.labels.costPerEmployeeGrowth}
-                  <input
-                    className="no-spinner mt-1 w-full rounded-lg border border-line px-3 py-2"
-                    onChange={(e) => setCostPerEmployeeGrowth(Number(e.target.value) || 0)}
-                    type="number"
-                    value={costPerEmployeeGrowth}
-                  />
-                </label>
+                <PercentInput label={t.labels.costPerEmployeeGrowth} onChange={setCostPerEmployeeGrowth} value={costPerEmployeeGrowth} />
               )}
               <SummaryGrid
                 labels={t.summary}
                 assumption={
                   <>
-                    {fteMode === 'add-employees' && <p>{`additional employees by year: ${additionalEmployees.join(', ')}`}</p>}
-                    {fteMode === 'grow-cost-per-employee' && <p>{`${t.labels.costPerEmployeeGrowth}: ${formatNumber(costPerEmployeeGrowth, lang)}%`}</p>}
-                    {fteMode === 'benchmark-cpe-growth' && <p>benchmark</p>}
-                    {fteMode === 'inflation-cpe-growth' && <p>{`inflation 2%: ${INFLATION_REF}%`}</p>}
+                    {fteMode === 'add-employees' && <p>{`${lang === 'es' ? 'Altas por año' : 'Additional employees by year'}: ${additionalEmployees.join(', ')}`}</p>}
+                    {fteMode === 'grow-cost-per-employee' && <p>{`${t.labels.costPerEmployeeGrowth}: ${formatNumber(readRate(costPerEmployeeGrowth), lang)}%`}</p>}
+                    {fteMode === 'benchmark-cpe-growth' && <p>{amount(benchmarkEmployeeCost)} · {formatNumber(BENCHMARK_RATE, lang)}%</p>}
+                    {fteMode === 'inflation-cpe-growth' && <p>{`${lang === 'es' ? 'Inflación' : 'Inflation'}: ${INFLATION_REF}%`}</p>}
                   </>
                 }
                 benchmark={
                   <>
-                    <p>{`${t.labels.benchmarkCostPerEmployee}: ${new Intl.NumberFormat(lang === 'es' ? 'es-ES' : 'en-US').format(BENCHMARK_PEOPLE_COST)}`}</p>
+                    <p>{`${t.labels.benchmarkCostPerEmployee}: ${amount(benchmarkEmployeeCost)}`}</p>
                     <p>{`${t.labels.inflationRef}: ${INFLATION_REF}%`}</p>
                   </>
                 }
                 current={
                   <>
                     <p>{`${t.labels.currentFte}: ${formatNumber(currentFte, lang, 0)}`}</p>
-                    <p>{`${t.labels.currentPersonnelExpense}: ${historicalAmount(baseFinancials.personnelExpenses)}`}</p>
-                    <p>{`${t.labels.currentCostPerEmployee}: ${new Intl.NumberFormat(lang === 'es' ? 'es-ES' : 'en-US').format(personnelCostPerEmployeeCurrent)}`}</p>
+                    <p>{`${t.labels.currentPersonnelExpense}: ${amount(baseFinancials.personnelExpenses)}`}</p>
+                    <p>{`${t.labels.currentCostPerEmployee}: ${amount(personnelCostPerEmployeeCurrent)}`}</p>
                   </>
                 }
                 year5={
                   <>
-                    <p>{`${t.labels.year5Fte}: ${formatNumber(currentFte + additionalEmployees.reduce((a, b) => a + b, 0), lang, 0)}`}</p>
-                    <p>{`${t.labels.year5CostPerEmployee}: ${new Intl.NumberFormat(lang === 'es' ? 'es-ES' : 'en-US').format(personnelCostPerEmployeeCurrent * 1.1)}`}</p>
-                    <p>{`${t.labels.year5TotalPersonnelExpense}: ${formatUnitAmount(baseFinancials.personnelExpenses * 1.15, lang, selectedUnitLabel)}`}</p>
+                    <p>{`${t.labels.year5Fte}: ${forecast.payroll ? formatNumber(forecast.payroll.fte[4], lang, 0) : '—'}`}</p>
+                    <p>{`${t.labels.year5CostPerEmployee}: ${amount(forecast.payroll?.costPerEmployee[4])}`}</p>
+                    <p>{`${t.labels.year5TotalPersonnelExpense}: ${amount(forecast.personnelExpenses?.[4])}`}</p>
                   </>
                 }
               />
@@ -1066,8 +1071,8 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
                   selected={personnelMode === 'benchmark-growth'}
                   subtext={
                     lang === 'es'
-                      ? 'Aplicaremos el nivel del benchmark y la tasa de crecimiento observada en los últimos 3 años.'
-                      : 'We will apply the benchmark level and the growth rate observed over the last 3 years.'
+                      ? 'Aplicamos el porcentaje sectorial a las ventas históricas y hacemos crecer ese gasto a la tasa anual de referencia.'
+                      : 'We apply the sector ratio to historical sales and grow that cost at the annual benchmark rate.'
                   }
                   title={lang === 'es' ? 'Usar benchmark sectorial y su crecimiento reciente' : 'Use the sector benchmark and its recent growth'}
                 />
@@ -1083,18 +1088,15 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
                 />
               </div>
               {personnelMode === 'constant-growth' && (
-                <label className="block text-sm text-mutedInk">
-                  {t.labels.annualGrowthLabel}
-                  <input className="no-spinner mt-1 w-full rounded-lg border border-line px-3 py-2" onChange={(e) => setPersonnelGrowth(Number(e.target.value) || 0)} type="number" value={personnelGrowth} />
-                </label>
+                <PercentInput label={t.labels.annualGrowth} onChange={setPersonnelGrowth} value={personnelGrowth} />
               )}
               {personnelMode === 'converge-benchmark' && (
                 <label className="block text-sm text-mutedInk">
                   {t.labels.xYears}
                   <input
                     className="no-spinner mt-1 w-full rounded-lg border border-line px-3 py-2"
-                    min={1}
-                    onChange={(e) => setPersonnelConvergeYears(Math.max(1, Number(e.target.value) || 1))}
+                    min={1} max={5} step={1}
+                    onChange={(e) => setPersonnelConvergeYears(Number(e.target.value))}
                     type="number"
                     value={personnelConvergeYears}
                   />
@@ -1104,9 +1106,9 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
                 labels={t.summary}
                 assumption={
                   <>
-                    {personnelMode === 'keep-ratio' && <p>{`${t.labels.currentRatio}: ${formatNumber(personnelRatioCurrent, lang)}%`}</p>}
-                    {personnelMode === 'constant-growth' && <p>{`${t.labels.growthRate}: ${formatNumber(personnelGrowth, lang)}%`}</p>}
-                    {personnelMode === 'benchmark-growth' && <p>{`${t.labels.benchmarkPlusGrowth}: ${formatNumber(BENCHMARK_PERSONNEL_RATIO, lang)}% + ${formatNumber(BENCHMARK_RATE, lang)}%`}</p>}
+                    {personnelMode === 'keep-ratio' && <p>{`${t.labels.currentRatio}: ${ratio(baseFinancials.personnelExpenses, baseRevenue)}`}</p>}
+                    {personnelMode === 'constant-growth' && <p>{`${t.labels.growthRate}: ${formatNumber(readRate(personnelGrowth), lang)}%`}</p>}
+                    {personnelMode === 'benchmark-growth' && <p>{`${t.labels.benchmarkPlusGrowth}: ${formatNumber(BENCHMARK_PERSONNEL_RATIO, lang)}% · ${formatNumber(BENCHMARK_RATE, lang)}%`}</p>}
                     {personnelMode === 'converge-benchmark' && <p>{`${t.labels.linearConvergenceXYears}: ${personnelConvergeYears}`}</p>}
                   </>
                 }
@@ -1118,20 +1120,32 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
                 }
                 current={
                   <>
-                    <p>{`${t.labels.currentPersonnelExpense}: ${historicalAmount(baseFinancials.personnelExpenses)}`}</p>
-                    <p>{`${t.labels.currentPersonnelRevenue}: ${formatNumber(personnelRatioCurrent, lang)}%`}</p>
+                    <p>{`${t.labels.currentPersonnelExpense}: ${amount(baseFinancials.personnelExpenses)}`}</p>
+                    <p>{`${t.labels.currentPersonnelRevenue}: ${ratio(baseFinancials.personnelExpenses, baseRevenue)}`}</p>
                   </>
                 }
                 year5={
                   <>
-                    <p>{`${t.labels.year5PersonnelExpense}: ${formatUnitAmount(baseFinancials.personnelExpenses * 1.1, lang, selectedUnitLabel)}`}</p>
-                    <p>{`${t.labels.year5PersonnelRevenue}: ${formatNumber(BENCHMARK_PERSONNEL_RATIO, lang)}%`}</p>
+                    <p>{`${t.labels.year5PersonnelExpense}: ${amount(forecast.personnelExpenses?.[4])}`}</p>
+                    <p>{`${t.labels.year5PersonnelRevenue}: ${ratio(forecast.personnelExpenses?.[4], salesYear5)}`}</p>
                   </>
                 }
               />
             </>
           )}
         </SectionCard>
+
+        {loaded && (forecast.years ? (
+          <OperatingProjection years={forecast.years} lang={lang} unit={unit} />
+        ) : (
+          <p role="alert" className="rounded-xl border border-line p-4 text-red-800">
+            {baseRevenue === 0
+              ? lang === 'es' ? 'Sin ventas históricas no hay un porcentaje de referencia. Revisa las ventas o utiliza tasas de crecimiento para los gastos.'
+                : 'No historical ratio is available without sales. Review revenue or use cost growth rates.'
+              : lang === 'es' ? 'Revisa las hipótesis sin resultado. Usa tasas desde −100 %, plazos de 1 a 5 años y una plantilla de al menos una persona con altas enteras no negativas.'
+                : 'Check the assumptions without a result. Use rates of at least −100%, whole periods of 1–5 years and positive headcount with non-negative whole hires.'}
+          </p>
+        ))}
 
         <SectionCard title="CAPEX">
           <p className="font-editorial text-lg text-slateInk">{t.capexQuestion}</p>
@@ -1253,16 +1267,16 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
             }
             current={
               <>
-                <p>{`${t.labels.currentFixedAssets}: ${historicalAmount(baseFinancials.fixedAssets)}`}</p>
-                <p>{`${t.labels.currentIntangibleAssets}: ${historicalAmount(baseFinancials.intangibleAssets)}`}</p>
+                <p>{`${t.labels.currentFixedAssets}: ${amount(baseFinancials.fixedAssets)}`}</p>
+                <p>{`${t.labels.currentIntangibleAssets}: ${amount(baseFinancials.intangibleAssets)}`}</p>
                 <p>{`${t.labels.fixedAssetsRevenue}: ${formatNumber(baseRevenue > 0 ? (baseFinancials.fixedAssets / baseRevenue) * 100 : 0, lang)}%`}</p>
                 <p>{`${t.labels.intangibleAssetsRevenue}: ${formatNumber(baseRevenue > 0 ? (baseFinancials.intangibleAssets / baseRevenue) * 100 : 0, lang)}%`}</p>
               </>
             }
             year5={
               <>
-                <p>{`${t.labels.year5Capex}: ${formatUnitAmount(fixedPlan[4] + intangiblePlan[4], lang, selectedUnitLabel)}`}</p>
-                <p>{`${t.labels.cumulative5yCapex}: ${formatUnitAmount([...fixedPlan, ...intangiblePlan].reduce((a, b) => a + b, 0), lang, selectedUnitLabel)}`}</p>
+                <p>{`${t.labels.year5Capex}: ${amount(fixedPlan[4] + intangiblePlan[4])}`}</p>
+                <p>{`${t.labels.cumulative5yCapex}: ${amount([...fixedPlan, ...intangiblePlan].reduce((a, b) => a + b, 0))}`}</p>
                 <p>{`${t.labels.year5FixedRevenue}: ${formatNumber(fixedRatio, lang)}%`}</p>
                 <p>{`${t.labels.year5IntangibleRevenue}: ${formatNumber(intangibleRatio, lang)}%`}</p>
               </>
@@ -1298,16 +1312,16 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
             }
             current={
               <>
-                <p>{`${t.labels.currentAmortization}: ${historicalAmount(currentAmortization)}`}</p>
-                <p>{`${t.labels.currentAmortizableAssets}: ${historicalAmount(currentAmortizableAssets)}`}</p>
+                <p>{`${t.labels.currentAmortization}: ${amount(currentAmortization)}`}</p>
+                <p>{`${t.labels.currentAmortizableAssets}: ${amount(currentAmortizableAssets)}`}</p>
                 <p>{`${t.labels.amortizationOverAmortizableAssets}: ${formatNumber(currentAmortizationRatio * 100, lang)}%`}</p>
                 <p>{`${t.labels.amortizationOverRevenue}: ${formatNumber(currentAmortizationRevenueRatio, lang)}%`}</p>
               </>
             }
             year5={
               <>
-                <p>{`${t.labels.year5Amortization}: ${formatUnitAmount(projectedYear5Amortization, lang, selectedUnitLabel)}`}</p>
-                <p>{`${t.labels.year5AmortizationOverRevenue}: ${formatNumber(year5AmortizationRevenueRatio, lang)}%`}</p>
+                <p>{`${t.labels.year5Amortization}: ${amount(projectedYear5Amortization)}`}</p>
+                <p>{`${t.labels.year5AmortizationOverRevenue}: ${ratio(projectedYear5Amortization, salesYear5)}`}</p>
               </>
             }
           />
@@ -1325,7 +1339,7 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
                 <p>{`${t.labels.calculatedCollectionDays}: ${formatDays(calculatedWorkingCapitalDays.collection, lang)}`}</p>
                 <p>{`${t.labels.calculatedInventoryDays}: ${formatDays(calculatedWorkingCapitalDays.inventory, lang)}`}</p>
                 <p>{`${t.labels.calculatedPaymentDays}: ${formatDays(calculatedWorkingCapitalDays.payment, lang)}`}</p>
-                <p>{`${t.labels.currentOperatingWorkingCapital}: ${historicalAmount(currentOperatingWorkingCapital)}`}</p>
+                <p>{`${t.labels.currentOperatingWorkingCapital}: ${amount(currentOperatingWorkingCapital)}`}</p>
               </div>
             </div>
 

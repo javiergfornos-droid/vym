@@ -1,5 +1,6 @@
 import { calculateDepreciationForYear, createDepreciationScheduleState } from "./depreciation";
 import { calculateEnterpriseValue } from "./enterprise-value";
+import { operatingEbitda } from "./operations";
 import {
   DCF_PROJECTION_YEARS,
   TAX_RATE,
@@ -37,11 +38,7 @@ const toProjectionLine = (year: DcfYear): CashFlowProjectionLine => ({
 const createHistoricalAnchor = (input: DcfInput): DcfYear => {
   const historical = input.historical;
   const NWC = historical.accountsReceivable + historical.inventories - historical.suppliers;
-  const EBITDA =
-    historical.revenue -
-    historical.cogs -
-    historical.personnelExpenses -
-    historical.administrativeExpenses;
+  const EBITDA = operatingEbitda(historical);
   const EBIT = EBITDA - historical.depreciationAndAmortization;
   const taxes = TAX_RATE * Math.max(EBIT, 0);
   const NOPAT = EBIT - taxes;
@@ -75,24 +72,30 @@ const createHistoricalAnchor = (input: DcfInput): DcfYear => {
   };
 };
 
+const isFiniteYear = (year: DcfYear) =>
+  Object.values(year).every(value => typeof value !== "number" || Number.isFinite(value));
+
 export const calculateDcf = (input: DcfInput): DcfResult => {
   const validation = validateDcfInput(input);
-  const historicalAnchor = createHistoricalAnchor(input);
+  const waccCalculation = {
+    wacc: input.assumptions.wacc,
+    terminalGrowth: input.assumptions.terminalGrowth,
+    warnings: validation.warnings.filter((warning) => warning.includes("WACC")),
+  };
+  const invalid = (errors: string[], anchor?: DcfYear): DcfResult => ({
+    cashFlowProjection: { years: [] },
+    waccCalculation,
+    terminalAndEnterpriseValue: emptyTerminalAndEnterpriseValue,
+    years: anchor ? [anchor] : [],
+    warnings: validation.warnings,
+    errors,
+  });
 
+  const historicalAnchor = createHistoricalAnchor(input);
   if (validation.errors.length > 0) {
-    return {
-      cashFlowProjection: { years: [] },
-      waccCalculation: {
-        wacc: input.assumptions.wacc,
-        terminalGrowth: input.assumptions.terminalGrowth,
-        warnings: validation.warnings.filter((warning) => warning.includes("WACC")),
-      },
-      terminalAndEnterpriseValue: emptyTerminalAndEnterpriseValue,
-      years: [historicalAnchor],
-      warnings: validation.warnings,
-      errors: validation.errors,
-    };
+    return invalid(validation.errors, isFiniteYear(historicalAnchor) ? historicalAnchor : undefined);
   }
+  if (!isFiniteYear(historicalAnchor)) return invalid(["Historical calculation produced a non-finite value."]);
 
   const years: DcfYear[] = [historicalAnchor];
   const depreciationState = createDepreciationScheduleState(
@@ -116,7 +119,7 @@ export const calculateDcf = (input: DcfInput): DcfResult => {
     const capexIntangibleAssets = input.assumptions.capexIntangibleAssets[projectionOffset];
     const capexTotal = capexFixedAssets + capexIntangibleAssets;
     const depreciation = calculateDepreciationForYear(depreciationState, yearIndex, capexTotal);
-    const EBITDA = revenue - cogs - personnelExpenses - administrativeExpenses;
+    const EBITDA = operatingEbitda({ revenue, cogs, personnelExpenses, administrativeExpenses });
     const EBIT = EBITDA - depreciation.depreciationAndAmortization;
     const taxes = TAX_RATE * Math.max(EBIT, 0);
     const NOPAT = EBIT - taxes;
@@ -124,7 +127,7 @@ export const calculateDcf = (input: DcfInput): DcfResult => {
     const deltaNWC = NWC - previousYear.NWC;
     const FCFF = NOPAT + depreciation.depreciationAndAmortization - capexTotal - deltaNWC;
 
-    years.push({
+    const year: DcfYear = {
       yearIndex,
       isHistorical: false,
       revenue,
@@ -150,7 +153,11 @@ export const calculateDcf = (input: DcfInput): DcfResult => {
       capexIntangibleAssets,
       capexTotal,
       FCFF,
-    });
+    };
+    if (!isFiniteYear(year)) {
+      return invalid([`Projection year ${yearIndex} produced a non-finite value.`], historicalAnchor);
+    }
+    years.push(year);
   }
 
   const projectedYears = years.slice(1);
@@ -170,11 +177,7 @@ export const calculateDcf = (input: DcfInput): DcfResult => {
 
   return {
     cashFlowProjection: { years: projectedYears.map(toProjectionLine) },
-    waccCalculation: {
-      wacc: input.assumptions.wacc,
-      terminalGrowth: input.assumptions.terminalGrowth,
-      warnings: validation.warnings.filter((warning) => warning.includes("WACC")),
-    },
+    waccCalculation,
     terminalAndEnterpriseValue,
     years,
     warnings: validation.warnings,

@@ -104,3 +104,62 @@ test("DCF validation rejects invalid valuation and CAPEX assumptions", () => {
   assert.ok(result.errors.some((error) => error.includes("WACC")));
   assert.equal(result.terminalAndEnterpriseValue.enterpriseValue, null);
 });
+
+test("A missing CAPEX schedule or incomplete operating assumptions prevent valuation without throwing", () => {
+  const sparse = [...fixture.assumptions.administrativeExpenses];
+  delete sparse[2];
+  const assumptions = {
+    ...fixture.assumptions,
+    capexFixedAssets: undefined,
+    capexIntangibleAssets: null,
+    administrativeExpenses: sparse,
+    cogs: [100, 100, -100, 100, 100],
+    personnelExpenses: [100, NaN, 100, 100, 100],
+    revenue: [100, 110],
+  } as unknown as DcfInput["assumptions"];
+  const result = calculateDcf({ ...fixture, assumptions });
+  for (const field of ["capexFixedAssets", "capexIntangibleAssets", "administrativeExpenses[3]",
+    "cogs[3]", "personnelExpenses[2]", "revenue"]) {
+    assert.ok(result.errors.some(message => message.includes(field)), field);
+  }
+  assert.deepEqual(result.cashFlowProjection.years, []);
+  assert.equal(result.terminalAndEnterpriseValue.enterpriseValue, null);
+});
+
+test("Negative amortizable assets, depreciation and cost magnitudes are rejected; signed reserves are allowed", () => {
+  for (const field of ["fixedAssetsGross", "intangibleAssetsGross", "depreciationAndAmortization",
+    "cogs", "administrativeExpenses", "personnelExpenses"]) {
+    const result = calculateDcf({ ...fixture, historical: { ...fixture.historical, [field]: -1 } });
+    assert.ok(result.errors.some(message => message.includes(field)), field);
+    assert.deepEqual(result.cashFlowProjection.years, []);
+    assert.equal(result.terminalAndEnterpriseValue.enterpriseValue, null);
+  }
+  const equityDeficit = calculateDcf({ ...fixture, historical: { ...fixture.historical, reserves: -300 } });
+  assert.deepEqual(equityDeficit.errors, []);
+  assert.equal(equityDeficit.cashFlowProjection.years.length, 5);
+});
+
+test("Overflow in historical totals, annual cash flows or terminal discounting never exposes non-finite projections", () => {
+  const historicalOverflow = calculateDcf({
+    ...fixture,
+    historical: { ...fixture.historical, fixedAssetsGross: Number.MAX_VALUE, intangibleAssetsGross: Number.MAX_VALUE },
+  });
+  const cashFlowOverflow = calculateDcf({
+    ...fixture,
+    assumptions: { ...fixture.assumptions, revenue: [1_000, 1_100, Number.MAX_VALUE, 1_331, 1_464] },
+  });
+  const valuationOverflow = calculateDcf({
+    ...fixture,
+    assumptions: { ...fixture.assumptions, wacc: Number.MIN_VALUE, terminalGrowth: 0 },
+  });
+  assert.deepEqual(historicalOverflow.years, []);
+  assert.deepEqual(cashFlowOverflow.cashFlowProjection.years, []);
+  assert.equal(valuationOverflow.cashFlowProjection.years.length, 5);
+  for (const result of [historicalOverflow, cashFlowOverflow, valuationOverflow]) {
+    assert.ok(result.errors.length > 0);
+    assert.ok(Object.values(result.terminalAndEnterpriseValue).every(value => value === null));
+    for (const year of result.years) {
+      assert.ok(Object.values(year).every(value => typeof value !== "number" || Number.isFinite(value)));
+    }
+  }
+});
