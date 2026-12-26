@@ -13,7 +13,7 @@ import { WizardResetActions } from './wizard-reset-actions';
 
 const items: Record<IncomeKey, Record<Language, string>> = {
   sales: { es: 'Ventas / Ingresos', en: 'Sales / Revenue' },
-  purchases: { es: 'Compras / Aprovisionamientos', en: 'Purchases / Supplies' },
+  purchases: { es: 'Consumo de mercaderías', en: 'Cost of goods sold' },
   adminExpenses: { es: 'Gastos administrativos', en: 'Administrative expenses' },
   personnelExpenses: { es: 'Gastos de personal', en: 'Personnel expenses' },
   amortizations: { es: 'Amortizaciones', en: 'Depreciation and amortization' },
@@ -92,8 +92,20 @@ export function IncomeStatementForm({ lang, unit, fiscalYear }: Props) {
                 setValues((prev) => ({ ...prev, [key]: value }));
               }}
             />
+            {key === 'purchases' && (
+              <p className="px-2 pt-1 text-sm text-mutedInk">
+                {es ? 'Usa el consumo de la cuenta de resultados, no el total de compras del ejercicio.'
+                  : 'Use the cost of goods sold from the income statement, not total purchases for the year.'}
+              </p>
+            )}
             {key === 'personnelExpenses' && <StatementRow lang={lang} unit={unit} label="EBITDA" totalCents={totals.ebitda} />}
             {key === 'amortizations' && <StatementRow lang={lang} unit={unit} label="EBIT" totalCents={totals.ebit} />}
+            {key === 'financialExpenses' && (
+              <StatementRow lang={lang} unit={unit} label={es ? 'Resultado antes de impuestos (EBT)' : 'Earnings before tax (EBT)'} totalCents={totals.ebt} />
+            )}
+            {key === 'corporateTax' && (
+              <StatementRow lang={lang} unit={unit} label={es ? 'Beneficio / pérdida neta' : 'Net profit / loss'} totalCents={totals.netIncome} />
+            )}
           </Fragment>
         ))}
       </div>

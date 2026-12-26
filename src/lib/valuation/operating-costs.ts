@@ -1,7 +1,8 @@
 import { DCF_PROJECTION_YEARS, type ProjectionVector, type ProjectionYearIndex } from "./types";
 
 export type CostMode = "keep-ratio" | "constant-growth" | "benchmark-growth" | "converge-benchmark";
-export type PersonnelFteMode = "add-employees" | "grow-cost-per-employee" | "benchmark-cpe-growth" | "inflation-cpe-growth";
+export type PersonnelFteMode = "salary-and-hires" | "add-employees" | "grow-cost-per-employee" | "benchmark-cpe-growth" | "inflation-cpe-growth";
+export type HiringTiming = "even" | "start";
 
 // Percentages use input units (8.2 means 8.2%). All amounts, including cost per
 // employee, use the same currency scale. The DCF subtracts positive cost amounts.
@@ -21,6 +22,7 @@ type FteInput = {
   historicalCost: number;
   currentFte: number;
   additionalEmployees: readonly number[];
+  hiringTiming?: HiringTiming;
   growth: number;
   benchmarkCost: number;
   benchmarkGrowth: number;
@@ -29,6 +31,7 @@ type FteInput = {
 
 type FteProjection = {
   fte: ProjectionVector;
+  averageFte: ProjectionVector;
   costPerEmployee: ProjectionVector;
   personnelExpenses: ProjectionVector;
 };
@@ -70,21 +73,24 @@ export function projectCost(input: CostInput): ProjectionVector | null {
   });
 }
 
-/** Hiring and salary growth are alternative policies, not simultaneous adjustments. */
+/** Closing staff carry forward; only the hiring year's cost is prorated. */
 export function projectFte(input: FteInput): FteProjection | null {
   const { mode, historicalCost, currentFte, additionalEmployees } = input;
   if (!Number.isSafeInteger(currentFte) || currentFte < 1 || !isAmount(historicalCost)) return null;
   // An optional missing payroll is stored as zero. Never price new staff at that
   // placeholder; only an explicit benchmark choice supplies an independent rate.
   if (mode !== "benchmark-cpe-growth" && historicalCost === 0) return null;
+  const hiring = mode === "salary-and-hires" || mode === "add-employees";
+  if (hiring && (!Array.isArray(additionalEmployees) || additionalEmployees.length !== DCF_PROJECTION_YEARS ||
+      !additionalEmployees.every(n => Number.isSafeInteger(n) && n >= 0))) return null;
+  if (mode === "salary-and-hires" && input.hiringTiming !== "even" && input.hiringTiming !== "start") return null;
   const initialCost = historicalCost / currentFte;
   let costPerEmployee: ProjectionVector | null;
   switch (mode) {
     case "add-employees":
-      if (!Array.isArray(additionalEmployees) || additionalEmployees.length !== DCF_PROJECTION_YEARS ||
-          !additionalEmployees.every(n => Number.isSafeInteger(n) && n >= 0)) return null;
       costPerEmployee = project(() => initialCost);
       break;
+    case "salary-and-hires":
     case "grow-cost-per-employee":
       costPerEmployee = grow(initialCost, input.growth);
       break;
@@ -100,10 +106,14 @@ export function projectFte(input: FteInput): FteProjection | null {
   if (!costPerEmployee) return null;
   let employees = currentFte;
   const fte = project(year => {
-    if (mode === "add-employees") employees += additionalEmployees[year - 1];
+    if (hiring) employees += additionalEmployees[year - 1];
     return employees;
   });
   if (!fte || !fte.every(Number.isSafeInteger)) return null;
-  const personnelExpenses = project(year => fte[year - 1] * costPerEmployee[year - 1]);
-  return personnelExpenses ? { fte, costPerEmployee, personnelExpenses } : null;
+  const averageFte = mode === "salary-and-hires" && input.hiringTiming === "even"
+    ? project(year => fte[year - 1] - additionalEmployees[year - 1] / 2)
+    : fte;
+  if (!averageFte) return null;
+  const personnelExpenses = project(year => averageFte[year - 1] * costPerEmployee[year - 1]);
+  return personnelExpenses ? { fte, averageFte, costPerEmployee, personnelExpenses } : null;
 }

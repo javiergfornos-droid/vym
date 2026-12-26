@@ -5,7 +5,7 @@ import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { WizardStepShell } from '@/components/wizard-step-shell';
 import { OperatingProjection } from '@/components/operating-projection';
 import { projectOperations, targetGrowthPercent, type RevenueMode } from '@/lib/valuation/operations';
-import type { CostMode, PersonnelFteMode } from '@/lib/valuation/operating-costs';
+import type { CostMode, HiringTiming, PersonnelFteMode } from '@/lib/valuation/operating-costs';
 import { decimalPlaces, forecastAmount, unitLabel, type Unit } from '@/lib/financial-amounts';
 import { type Language } from '@/lib/i18n';
 import { restoreBalance, restoreIncome, type Balance, type Income } from '@/lib/statements';
@@ -42,8 +42,9 @@ const formatNumber = (value: number, lang: Language, max = 2) =>
     maximumFractionDigits: max,
   }).format(value);
 
-const formatDays = (value: number, lang: Language) =>
-  new Intl.NumberFormat(lang === 'es' ? 'es-ES' : 'en-US', {
+const formatOneDecimal = (value: number, lang: Language) =>
+  !Number.isFinite(value) ? '—' : new Intl.NumberFormat(lang === 'es' ? 'es-ES' : 'en-US', {
+    useGrouping: 'always',
     minimumFractionDigits: 1,
     maximumFractionDigits: 1,
   }).format(value);
@@ -57,68 +58,62 @@ const parseNumericInputOrFallback = (value: string | undefined, fallback: number
 const calculateDays = (numerator: number, denominator: number) => (denominator > 0 ? (numerator / denominator) * 365 : 0);
 
 
-function UnitAmountInput({
-  label,
-  unitLabel,
-  value,
-  onChange,
-}: {
-  label: string;
-  unitLabel: string;
-  value: number;
-  onChange: (value: number) => void;
-}) {
-  return (
-    <label className="text-sm text-mutedInk">
-      {label}
-      <span className="relative mt-1 block">
-        <input
-          className="w-full rounded-lg border border-line px-2 py-2 pr-28 font-editorial"
-          inputMode="decimal"
-          onChange={(e) => onChange(parseNumericInput(e.target.value))}
-          type="text"
-          value={value}
-        />
-        <span className="pointer-events-none absolute inset-y-0 right-2 flex max-w-24 items-center truncate font-editorial text-xs text-mutedInk">
-          {unitLabel}
-        </span>
-      </span>
-    </label>
-  );
+function inEuros(value: number, unit: Unit, lang: Language) {
+  const scale = { eur: 1, 'k-eur': 1_000, 'm-eur': 1_000_000 }[unit];
+  if (!Number.isFinite(value * scale)) return '—';
+  return new Intl.NumberFormat(lang === 'es' ? 'es-ES' : 'en-US', {
+    style: 'currency', currency: 'EUR', useGrouping: 'always', minimumFractionDigits: 0, maximumFractionDigits: 2,
+  }).format(value * scale);
 }
 
-function SalesInput({ label, value, onChange, lang, unit, optional = false }: {
+function ForecastAmountInput({ label, value, onChange, lang, unit, optional = false, readOnly = false, compact = false }: {
   label: string;
   value: number;
-  onChange: (value: number) => void;
+  onChange?: (value: number) => void;
   lang: Language;
   unit: Unit;
   optional?: boolean;
+  readOnly?: boolean;
+  compact?: boolean;
 }) {
   // Keep the draft in the editing locale; only parsed numbers reach the forecast.
   const [draft, setDraft] = useState<string | null>(null);
   const invalid = !Number.isFinite(value) || value < 0;
-  const display = invalid ? '' : formatNumber(value, lang, decimalPlaces[unit]);
+  const display = invalid || (optional && !value) ? '' : formatNumber(value, lang, decimalPlaces[unit]);
+  const scaled = unit !== 'eur';
   return (
-    <label className="block font-editorial text-sm text-mutedInk">
-      {label} ({unitLabel(unit, lang)})
-      <input
-        className="mt-1 w-full rounded-lg border border-line px-3 py-2 font-editorial aria-invalid:border-red-700"
-        inputMode="decimal"
-        type="text"
-        aria-invalid={invalid}
-        required={!optional}
-        value={draft ?? display}
-        onChange={event => {
-          setDraft(event.target.value);
-          onChange(forecastAmount(event.target.value, lang, unit, optional));
-        }}
-        onBlur={() => { if (!invalid) setDraft(null); }}
-      />
-      {invalid && <span className="mt-1 block text-red-800">
+    <div className={scaled && !compact ? 'grid min-w-0 grid-cols-2 gap-3' : 'min-w-0'}>
+      <label className="block min-w-0 text-sm text-mutedInk">
+        {label} ({unitLabel(unit, lang)})
+        <input
+          className="mt-1 block w-full min-w-0 rounded-lg border border-line px-3 py-2 text-right tabular-nums text-slateInk read-only:bg-ivory aria-invalid:border-red-700"
+          inputMode="decimal"
+          type="text"
+          readOnly={readOnly}
+          placeholder={optional ? '0' : undefined}
+          aria-invalid={invalid}
+          required={!optional && !readOnly}
+          value={draft ?? display}
+          onChange={event => {
+            const raw = event.target.value.replace(/^0+(?=\d)/, '');
+            setDraft(raw);
+            onChange?.(forecastAmount(raw, lang, unit, optional));
+          }}
+          onBlur={() => { if (!invalid) setDraft(null); }}
+        />
+      </label>
+      {scaled && (
+        <div className={compact ? 'mt-1 break-words text-right text-xs text-mutedInk' : 'flex min-w-0 flex-col justify-end text-right text-sm text-mutedInk'}>
+          {!compact && <span>{lang === 'es' ? 'Equivalente en euros' : 'Euro equivalent'}</span>}
+          <span className={compact ? '' : 'mt-1 block break-words rounded-lg border border-line bg-ivory px-3 py-2 tabular-nums text-slateInk'}>
+            {invalid ? '—' : inEuros(value, unit, lang)}
+          </span>
+        </div>
+      )}
+      {invalid && <span className="col-span-full mt-1 block text-sm text-red-800">
         {lang === 'es' ? 'Introduce un importe de cero o más. Ejemplo: 1.250,50.' : 'Enter a non-negative amount. Example: 1,250.50.'}
       </span>}
-    </label>
+    </div>
   );
 }
 
@@ -299,8 +294,15 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
   const selectedUnitLabel = unitLabel(unit, lang);
   const amount = (value?: number) => value === undefined || !Number.isFinite(value)
     ? '—' : `${formatNumber(value, lang, decimalPlaces[unit])} ${selectedUnitLabel}`;
+  const projectedAmount = (value?: number) => {
+    if (value === undefined || !Number.isFinite(value)) return '—';
+    const formatted = `${formatOneDecimal(value, lang)} ${selectedUnitLabel}`;
+    // A non-zero cost per employee can otherwise look like zero in millions.
+    return unit !== 'eur' && value !== 0 && Math.abs(value) < 0.05
+      ? `${formatted} (${inEuros(value, unit, lang)})` : formatted;
+  };
   const ratio = (value?: number, sales?: number) => value !== undefined && sales && sales > 0 && Number.isFinite(value / sales * 100)
-    ? `${formatNumber(value / sales * 100, lang)}%` : '—';
+    ? `${formatOneDecimal(value / sales * 100, lang)}%` : '—';
   const sentenceUnitLabel = getSentenceUnitLabel(selectedUnitLabel);
   const t: RevenueAssumptionsTranslations = {
     summary: { current: lang === 'es' ? 'Actual' : 'Current', assumption: lang === 'es' ? 'Hipótesis' : 'Assumption', benchmark: 'Benchmark', year5: lang === 'es' ? 'Año 5' : 'Year 5' },
@@ -330,16 +332,16 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
       impliedCagr: lang === 'es' ? 'CAGR de ventas totales (histórico a año 5)' : 'Total revenue CAGR (historical to year 5)',
       benchmarkPosition: lang === 'es' ? 'posición frente a las empresas comparables' : 'benchmark position',
       benchmarkGrowth3y: lang === 'es' ? 'Crecimiento de empresas comparables de los últimos 3 años' : 'benchmark growth over the last 3 years',
-      currentPurchases: lang === 'es' ? 'Compras actuales' : 'current purchases',
-      purchasesRevenue: lang === 'es' ? 'Ratio Compras/Ventas' : 'purchases / revenue',
+      currentPurchases: lang === 'es' ? 'Consumo actual' : 'current cost of goods sold',
+      purchasesRevenue: lang === 'es' ? 'Consumo / ventas' : 'cost of goods sold / revenue',
       currentAdmin: lang === 'es' ? 'Otros Gastos de Explotación actuales' : 'current administrative expenses',
       adminRevenue: lang === 'es' ? 'Ratio [Otros Gastos de Explotación/Ventas]' : 'administrative expenses / revenue',
       currentFte: lang === 'es' ? 'Número de empleados actuales' : 'current FTE',
       currentPersonnelExpense: lang === 'es' ? 'Gastos de personal actuales' : 'current personnel expense',
       currentCostPerEmployee: lang === 'es' ? 'Coste actual por empleado' : 'current cost per employee',
       benchmarkCostPerEmployee: lang === 'es' ? 'Coste por empleado de empresas comparables' : 'benchmark cost per employee',
-      inflationRef: lang === 'es' ? 'Referencia de inflación 2%, si aplica' : 'inflation reference 2% if applicable',
-      year5Fte: lang === 'es' ? 'Empleados en el año 5' : 'Year 5 FTE',
+      inflationRef: lang === 'es' ? 'Inflación de referencia' : 'inflation reference',
+      year5Fte: lang === 'es' ? 'Plantilla al cierre del año 5' : 'Year 5 closing headcount',
       year5CostPerEmployee: lang === 'es' ? 'Coste por empleado en el año 5' : 'Year 5 cost per employee',
       year5TotalPersonnelExpense: lang === 'es' ? 'Gasto total de personal en el año 5' : 'Year 5 total personnel expense',
       costPerEmployeeGrowth: lang === 'es' ? 'Crecimiento del coste por empleado' : 'cost-per-employee growth',
@@ -349,9 +351,9 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
       benchmarkPlusGrowth: lang === 'es' ? 'Ratio sectorial y crecimiento anual' : 'Sector ratio and annual growth',
       linearConvergenceXYears: lang === 'es' ? 'Años hasta la referencia sectorial' : 'Years to sector benchmark',
       linearConvergence: lang === 'es' ? 'Convergencia lineal' : 'linear convergence',
-      benchmarkPurchasesRevenue: lang === 'es' ? 'Ratio [Compras/Ventas] de empresas comparables' : 'benchmark Purchases / Revenue',
-      year5Purchases: lang === 'es' ? 'Compras en el año 5' : 'Year 5 purchases',
-      year5PurchasesRevenue: lang === 'es' ? 'Ratio [Compras/Ventas] en el año 5' : 'Year 5 Purchases / Revenue',
+      benchmarkPurchasesRevenue: lang === 'es' ? 'Consumo / ventas del sector' : 'sector cost of goods sold / revenue',
+      year5Purchases: lang === 'es' ? 'Consumo en el año 5' : 'Year 5 cost of goods sold',
+      year5PurchasesRevenue: lang === 'es' ? 'Consumo / ventas en el año 5' : 'Year 5 cost of goods sold / revenue',
       benchmarkAdminRevenue: lang === 'es' ? 'Ratio [Otros Gastos de Explotación/Ventas] de empresas comparables' : 'benchmark Administrative Expenses / Revenue',
       year5AdminExpenses: lang === 'es' ? 'Otros Gastos de Explotación en el año 5' : 'Year 5 administrative expenses',
       year5AdminRevenue: lang === 'es' ? 'Ratio [Otros Gastos de Explotación/Ventas] en el año 5' : 'Year 5 Administrative Expenses / Revenue',
@@ -404,15 +406,15 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
     revenueQuestion: lang === 'es' ? '¿Cómo quieres proyectar tus ingresos?' : 'How would you like to project your revenue?',
     addLinesQuestion:
       lang === 'es'
-        ? 'Añadir los ingresos adicionales de una nueva línea de negocio'
-        : 'Add additional revenue from a new business line',
+        ? 'Ingresos de una nueva línea de negocio'
+        : 'Revenue from a new business line',
     viewImpact: lang === 'es' ? 'Ver impacto' : 'View impact',
     yes: lang === 'es' ? 'Sí' : 'Yes',
     no: lang === 'es' ? 'No' : 'No',
     purchasesQuestion:
       lang === 'es'
-        ? '¿Cómo quieres proyectar tus compras / aprovisionamientos?'
-        : 'How would you like to project your purchases / cost of goods sold?',
+        ? '¿Cómo quieres proyectar el consumo de mercaderías?'
+        : 'How would you like to forecast your cost of goods sold?',
     adminQuestion:
       lang === 'es'
         ? '¿Cómo quieres proyectar tus gastos administrativos?'
@@ -421,8 +423,8 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
       lang === 'es' ? '¿Cómo quieres proyectar tus gastos de personal?' : 'How would you like to project your personnel expenses?',
     fteQuestion:
       lang === 'es'
-        ? '¿Quieres introducir número de empleados / headcount / FTE?'
-        : 'Do you want to enter number of employees / headcount / FTE?',
+        ? '¿Quieres calcular el gasto a partir del número de empleados?'
+        : 'Do you want to calculate personnel costs using headcount?',
     capexQuestion:
       lang === 'es' ? '¿Cómo quieres proyectar tus inversiones / CAPEX?' : 'How would you like to project your investments / CAPEX?',
     amortizationQuestion:
@@ -456,8 +458,12 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
 
   const [headcount, setHeadcount] = useState('');
   const currentFte = Number(headcount);
-  const [fteMode, setFteMode] = useState<PersonnelFteMode>('add-employees');
-  const [additionalEmployees, setAdditionalEmployees] = useState([0, 0, 0, 0, 0]);
+  const [fteMode, setFteMode] = useState<PersonnelFteMode>('salary-and-hires');
+  const [hiringTiming, setHiringTiming] = useState<HiringTiming>('even');
+  const [hireInputs, setHireInputs] = useState(['', '', '', '', '']);
+  const additionalEmployees = hireInputs.map(value => /^\d*$/.test(value) ? Number(value) : NaN);
+  const usesHires = fteMode === 'salary-and-hires' || fteMode === 'add-employees';
+  const usesSalaryGrowth = fteMode === 'salary-and-hires' || fteMode === 'grow-cost-per-employee';
   const [costPerEmployeeGrowth, setCostPerEmployeeGrowth] = useState('3');
 
   const [capexMode, setCapexMode] = useState<CapexMode>('investment-plan');
@@ -519,7 +525,7 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
     admin: { mode: adminMode, growth: readRate(adminGrowth), convergeYears: adminConvergeYears, benchmarkRatio: BENCHMARK_ADMIN_RATIO },
     personnel: { mode: personnelMode, growth: readRate(personnelGrowth), convergeYears: personnelConvergeYears, benchmarkRatio: BENCHMARK_PERSONNEL_RATIO },
     payroll: useFtePath ? {
-      mode: fteMode, currentFte, additionalEmployees, growth: readRate(costPerEmployeeGrowth),
+      mode: fteMode, currentFte, additionalEmployees, hiringTiming, growth: readRate(costPerEmployeeGrowth),
       benchmarkCost: benchmarkEmployeeCost, inflation: INFLATION_REF,
     } : undefined,
   });
@@ -640,34 +646,21 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
             ))}
           </div>
 
-          <div className="grid gap-3 md:grid-cols-2">
-            <label className="font-editorial text-sm text-mutedInk">
-              {t.labels.baseRevenue}
-              <span className="relative mt-1 block">
-                <input
-                  className="no-spinner w-full rounded-lg border border-line bg-ivory px-3 py-2 pr-28 font-editorial text-slateInk"
-                  readOnly
-                  type="number"
-                  value={baseRevenue}
-                />
-                <span className="pointer-events-none absolute inset-y-0 right-2 flex max-w-24 items-center truncate font-editorial text-xs text-mutedInk">
-                  {selectedUnitLabel}
-                </span>
-              </span>
-            </label>
+          <div className="grid items-end gap-3 md:grid-cols-2">
+            <ForecastAmountInput label={t.labels.baseRevenue} value={baseRevenue} unit={unit} lang={lang} readOnly />
             {revenueMode === 'initial-plus-growth' && (
               <PercentInput label={t.labels.annualGrowth} onChange={setRevenueGrowth} value={revenueGrowth} />
             )}
             {revenueMode === 'year1-year5' && (
               <>
-                <SalesInput lang={lang} unit={unit} label={lang === 'es' ? 'Ventas año 1' : 'Year 1 revenue'}
+                <ForecastAmountInput lang={lang} unit={unit} label={lang === 'es' ? 'Ventas año 1' : 'Year 1 revenue'}
                   value={year1Revenue} onChange={setYear1Revenue} />
-                <SalesInput lang={lang} unit={unit} label={t.labels.year5Revenue}
+                <ForecastAmountInput lang={lang} unit={unit} label={t.labels.year5Revenue}
                   value={year5RevenueTarget} onChange={setYear5RevenueTarget} />
               </>
             )}
             {revenueMode === 'constant-5y' && (
-              <SalesInput lang={lang} unit={unit} label={lang === 'es' ? 'Ventas anuales constantes' : 'Constant annual revenue'}
+              <ForecastAmountInput lang={lang} unit={unit} label={lang === 'es' ? 'Ventas anuales constantes' : 'Constant annual revenue'}
                 value={constantRevenue} onChange={setConstantRevenue} />
             )}
             {revenueMode === 'year-by-year-growth' &&
@@ -698,15 +691,17 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
                 : 'Check sales and growth rates. Amounts cannot be negative and growth cannot be below −100%.'}
             </p>
           )}
-          <div className="rounded-xl border border-line bg-white p-3">
-            <p className="font-editorial text-lg text-slateInk">{t.addLinesQuestion}</p>
-            <p className="font-editorial text-sm text-mutedInk">
-              {lang === 'es'
-                ? 'Introduce el importe adicional en la unidad seleccionada. Este ingreso adicional se mantendrá constante durante los próximos 5 años.'
-                : 'Enter the additional amount in the selected unit. This additional revenue will remain constant over the next 5 years.'}
-            </p>
-            <SalesInput lang={lang} unit={unit} label={lang === 'es' ? 'Importe adicional' : 'Additional amount'}
+          <div className="space-y-3 rounded-xl border border-line bg-white p-4">
+            <h3 className="font-editorial text-xl text-slateInk">{t.addLinesQuestion}</h3>
+            <ForecastAmountInput lang={lang} unit={unit} label={lang === 'es' ? 'Importe adicional anual' : 'Additional amount per year'}
               value={additionalRevenueAmount} onChange={setAdditionalRevenueAmount} optional />
+            <p aria-live="polite" className="text-sm leading-relaxed text-accent">
+              {Number.isFinite(additionalRevenueAmount) && (additionalRevenueAmount > 0
+                ? lang === 'es'
+                  ? `Has añadido ${inEuros(additionalRevenueAmount, unit, lang)} al año durante cinco años, sin crecimiento.`
+                  : `You have added ${inEuros(additionalRevenueAmount, unit, lang)} per year for five years, with no growth.`
+                : lang === 'es' ? 'No has añadido ingresos de una nueva línea de negocio.' : 'You have not added revenue from a new business line.')}
+            </p>
           </div>
 
           <div className="rounded-xl border border-line bg-ivory p-3 font-editorial">
@@ -742,7 +737,7 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
               </>
             }
             current={<p>{`${t.labels.currentRevenue}: ${amount(baseRevenue)}`}</p>}
-            year5={<p>{`${t.labels.projectedYear5Revenue}: ${amount(salesYear5)}`}</p>}
+            year5={<p>{`${t.labels.projectedYear5Revenue}: ${projectedAmount(salesYear5)}`}</p>}
           />
 
           <button className="rounded-full bg-accent px-5 py-2 font-editorial text-sm text-ivory" onClick={() => setShowImpact(true)} type="button">
@@ -751,35 +746,35 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
           {showImpact && (
             <div className="rounded-xl border border-line p-3 font-editorial text-sm text-slateInk">
               <p>{`${t.labels.baseRevenue}: ${amount(baseRevenue)}`}</p>
-              <p>{`${t.labels.year5Revenue}: ${amount(salesYear5)}`}</p>
+              <p>{`${t.labels.year5Revenue}: ${projectedAmount(salesYear5)}`}</p>
               <p>{`${t.labels.impliedCagr}: ${impliedRevenueCagr === null ? '—' : `${formatNumber(impliedRevenueCagr, lang)}%`}`}</p>
               <p>{`${t.labels.benchmarkPosition}: ${revenueBenchmarkPosition}`}</p>
             </div>
           )}
         </SectionCard>
 
-        <SectionCard title={lang === 'es' ? 'Compras / Aprovisionamientos' : 'Purchases / COGS'}>
+        <SectionCard title={lang === 'es' ? 'Consumo de mercaderías' : 'Cost of goods sold'}>
           <p className="font-editorial text-lg text-slateInk">{t.purchasesQuestion}</p>
-          <div className="grid gap-2">
+          <div className="grid gap-2 md:grid-cols-2">
             <OptionCard
               onClick={() => setPurchasesMode('keep-ratio')}
               selected={purchasesMode === 'keep-ratio'}
               subtext={
                 lang === 'es'
-                  ? 'Usaremos como referencia el porcentaje actual de compras sobre ventas de tu empresa.'
-                  : 'We will use your company’s current purchases-to-revenue ratio as a reference.'
+                  ? 'Mantendremos la proporción entre el consumo y las ventas del último ejercicio.'
+                  : 'We will use your company’s current cost of goods sold to revenue ratio as a reference.'
               }
-              title={lang === 'es' ? 'Mantener compras como porcentaje de ventas' : 'Keep purchases as a percentage of revenue'}
+              title={lang === 'es' ? 'Mantener el consumo como porcentaje de ventas' : 'Keep cost of goods sold as a percentage of revenue'}
             />
             <OptionCard
               onClick={() => setPurchasesMode('constant-growth')}
               selected={purchasesMode === 'constant-growth'}
               subtext={
                 lang === 'es'
-                  ? 'Define una tasa anual de crecimiento para las compras durante los próximos 5 años.'
-                  : 'Define an annual growth rate for purchases over the next 5 years.'
+                  ? 'Define una tasa anual de crecimiento para el consumo durante los próximos 5 años.'
+                  : 'Define an annual growth rate for cost of goods sold over the next 5 years.'
               }
-              title={lang === 'es' ? 'Hacer crecer las compras a una tasa constante' : 'Grow purchases at a constant rate'}
+              title={lang === 'es' ? 'Hacer crecer el consumo a una tasa constante' : 'Grow cost of goods sold at a constant rate'}
             />
             <OptionCard
               onClick={() => setPurchasesMode('benchmark-growth')}
@@ -841,7 +836,7 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
             }
             year5={
               <>
-                <p>{`${t.labels.year5Purchases}: ${amount(forecast.cogs?.[4])}`}</p>
+                <p>{`${t.labels.year5Purchases}: ${projectedAmount(forecast.cogs?.[4])}`}</p>
                 <p>{`${t.labels.year5PurchasesRevenue}: ${ratio(forecast.cogs?.[4], salesYear5)}`}</p>
               </>
             }
@@ -850,7 +845,7 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
 
         <SectionCard title={lang === 'es' ? 'Gastos Administrativos' : 'Administrative expenses'}>
           <p className="font-editorial text-lg text-slateInk">{t.adminQuestion}</p>
-          <div className="grid gap-2">
+          <div className="grid gap-2 md:grid-cols-2">
             <OptionCard
               onClick={() => setAdminMode('keep-ratio')}
               selected={adminMode === 'keep-ratio'}
@@ -931,7 +926,7 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
             }
             year5={
               <>
-                <p>{`${t.labels.year5AdminExpenses}: ${amount(forecast.administrativeExpenses?.[4])}`}</p>
+                <p>{`${t.labels.year5AdminExpenses}: ${projectedAmount(forecast.administrativeExpenses?.[4])}`}</p>
                 <p>{`${t.labels.year5AdminRevenue}: ${ratio(forecast.administrativeExpenses?.[4], salesYear5)}`}</p>
               </>
             }
@@ -966,16 +961,26 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
                   ? 'Para calcular el coste por empleado, introduce el gasto de personal en la cuenta de resultados o elige la referencia sectorial.'
                   : 'To calculate cost per employee, enter personnel expense in the income statement or select the sector benchmark.'}
               </p>}
-              <div className="grid gap-2">
+              <div className="grid gap-2 md:grid-cols-2">
+                <div className="grid md:col-span-2">
+                  <OptionCard
+                    onClick={() => setFteMode('salary-and-hires')}
+                    selected={fteMode === 'salary-and-hires'}
+                    title={lang === 'es' ? 'Crecimiento de salarios existentes y nuevas contrataciones' : 'Salary growth for existing staff and new hires'}
+                    subtext={lang === 'es'
+                      ? 'Aplicamos la subida anual a la plantilla actual. Cada alta entra con el coste medio del año en que se incorpora.'
+                      : 'We apply the annual increase to current staff. New hires start at the average cost for their first year.'}
+                  />
+                </div>
                 <OptionCard
                   onClick={() => setFteMode('add-employees')}
                   selected={fteMode === 'add-employees'}
                   subtext={
                     lang === 'es'
-                      ? 'Introduce los empleados adicionales que esperas incorporar y visualiza el total acumulado.'
-                      : 'Enter the additional employees you expect to hire and visualize the cumulative total.'
+                      ? 'Las altas cuentan desde enero. El coste por empleado no cambia.'
+                      : 'Hires start in January. Cost per employee stays flat.'
                   }
-                  title={lang === 'es' ? 'Añadir empleados adicionales' : 'Add additional employees'}
+                  title={lang === 'es' ? 'Solo nuevas contrataciones' : 'New hires only'}
                 />
                 <OptionCard
                   onClick={() => setFteMode('grow-cost-per-employee')}
@@ -985,7 +990,7 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
                       ? 'Define una tasa anual de crecimiento para el coste medio por empleado.'
                       : 'Define an annual growth rate for the average cost per employee.'
                   }
-                  title={lang === 'es' ? 'Hacer crecer el coste por empleado a una tasa constante' : 'Grow cost per employee at a constant rate'}
+                  title={lang === 'es' ? 'Solo crecimiento salarial' : 'Salary growth only'}
                 />
                 <OptionCard
                   onClick={() => setFteMode('benchmark-cpe-growth')}
@@ -1012,34 +1017,70 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
                   }
                 />
               </div>
-              {fteMode === 'add-employees' && (
-                <div className="grid gap-2 sm:grid-cols-5">
-                  {YEARS.map((year, index) => (
-                    <label className="text-sm text-mutedInk" key={`add-emp-${year}`}>
-                      {`${t.labels.yearLabel} ${year}`}
-                      <input
-                        className="no-spinner mt-1 w-full rounded-lg border border-line px-2 py-2"
-                        onChange={(e) => {
-                          const next = [...additionalEmployees];
-                          next[index] = Number(e.target.value) || 0;
-                          setAdditionalEmployees(next);
-                        }}
-                        type="number"
-                        value={additionalEmployees[index]}
-                      />
-                    </label>
-                  ))}
-                </div>
+              {usesSalaryGrowth && (
+                <PercentInput label={lang === 'es' ? 'Crecimiento salarial anual' : 'Annual salary growth'}
+                  onChange={setCostPerEmployeeGrowth} value={costPerEmployeeGrowth} />
               )}
-              {fteMode === 'grow-cost-per-employee' && (
-                <PercentInput label={t.labels.costPerEmployeeGrowth} onChange={setCostPerEmployeeGrowth} value={costPerEmployeeGrowth} />
+              {usesHires && (
+                <fieldset className="min-w-0 space-y-2">
+                  <legend className="text-sm text-slateInk">
+                    {lang === 'es' ? 'Nuevas contrataciones por año' : 'New hires by year'}
+                  </legend>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                    {YEARS.map((year, index) => (
+                      <label className="min-w-0 text-sm text-mutedInk" key={year}>
+                        {`${t.labels.yearLabel} ${year}`}
+                        <input
+                          className="mt-1 w-full rounded-lg border border-line px-2 py-2 aria-invalid:border-red-700"
+                          aria-invalid={!Number.isSafeInteger(additionalEmployees[index])}
+                          inputMode="numeric"
+                          placeholder="0"
+                          onChange={event => {
+                            const value = event.target.value.replace(/^0+(?=\d)/, '');
+                            setHireInputs(current => current.map((raw, i) => i === index ? value : raw));
+                          }}
+                          type="text"
+                          value={hireInputs[index]}
+                        />
+                      </label>
+                    ))}
+                  </div>
+                  {fteMode === 'salary-and-hires' && (
+                    <div className="rounded-xl border border-line bg-ivory p-3 text-sm text-slateInk">
+                      <div className="flex flex-wrap gap-x-6 gap-y-2">
+                        {(['even', 'start'] as const).map(timing => (
+                          <label key={timing} className="flex items-center gap-2">
+                            <input name="hiringTiming" type="radio" className="accent-accent"
+                              checked={hiringTiming === timing} onChange={() => setHiringTiming(timing)} />
+                            {timing === 'even'
+                              ? lang === 'es' ? 'Altas repartidas durante el año' : 'Hires spread throughout the year'
+                              : lang === 'es' ? 'Todas al inicio del año' : 'All hired at the start of the year'}
+                          </label>
+                        ))}
+                      </div>
+                      <p className="mt-2 text-mutedInk">
+                        {hiringTiming === 'even'
+                          ? lang === 'es' ? 'Cada alta computa medio año al incorporarse y un año completo a partir del siguiente.' : 'Each hire counts for half a year initially and a full year thereafter.'
+                          : lang === 'es' ? 'Cada alta computa un año completo desde su incorporación.' : 'Each hire counts for a full year from the outset.'}
+                      </p>
+                    </div>
+                  )}
+                </fieldset>
+              )}
+              {fteMode === 'salary-and-hires' && forecast.payroll && (
+                <p className="text-sm leading-relaxed text-accent">
+                  {lang === 'es' ? 'Año 1 · Plantilla media: ' : 'Year 1 · Average headcount: '}
+                  {formatOneDecimal(forecast.payroll.averageFte[0], lang)} × {inEuros(forecast.payroll.costPerEmployee[0], unit, lang)}
+                  {' = '}{inEuros(forecast.payroll.personnelExpenses[0], unit, lang)}
+                  {lang === 'es' ? ' de gasto de personal.' : ' in personnel expenses.'}
+                </p>
               )}
               <SummaryGrid
                 labels={t.summary}
                 assumption={
                   <>
-                    {fteMode === 'add-employees' && <p>{`${lang === 'es' ? 'Altas por año' : 'Additional employees by year'}: ${additionalEmployees.join(', ')}`}</p>}
-                    {fteMode === 'grow-cost-per-employee' && <p>{`${t.labels.costPerEmployeeGrowth}: ${formatNumber(readRate(costPerEmployeeGrowth), lang)}%`}</p>}
+                    {usesHires && <p>{`${lang === 'es' ? 'Altas por año' : 'Additional employees by year'}: ${additionalEmployees.map(n => Number.isSafeInteger(n) ? n : '—').join(', ')}`}</p>}
+                    {usesSalaryGrowth && <p>{`${t.labels.costPerEmployeeGrowth}: ${formatNumber(readRate(costPerEmployeeGrowth), lang)}%`}</p>}
                     {fteMode === 'benchmark-cpe-growth' && <p>{amount(benchmarkEmployeeCost)} · {formatNumber(BENCHMARK_RATE, lang)}%</p>}
                     {fteMode === 'inflation-cpe-growth' && <p>{`${lang === 'es' ? 'Inflación' : 'Inflation'}: ${INFLATION_REF}%`}</p>}
                   </>
@@ -1060,8 +1101,10 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
                 year5={
                   <>
                     <p>{`${t.labels.year5Fte}: ${forecast.payroll ? formatNumber(forecast.payroll.fte[4], lang, 0) : '—'}`}</p>
-                    <p>{`${t.labels.year5CostPerEmployee}: ${amount(forecast.payroll?.costPerEmployee[4])}`}</p>
-                    <p>{`${t.labels.year5TotalPersonnelExpense}: ${amount(forecast.personnelExpenses?.[4])}`}</p>
+                    {fteMode === 'salary-and-hires' && <p>{lang === 'es' ? 'Plantilla media: ' : 'Average headcount: '}
+                      {forecast.payroll ? formatOneDecimal(forecast.payroll.averageFte[4], lang) : '—'}</p>}
+                    <p>{`${t.labels.year5CostPerEmployee}: ${projectedAmount(forecast.payroll?.costPerEmployee[4])}`}</p>
+                    <p>{`${t.labels.year5TotalPersonnelExpense}: ${projectedAmount(forecast.personnelExpenses?.[4])}`}</p>
                   </>
                 }
               />
@@ -1149,7 +1192,7 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
                 }
                 year5={
                   <>
-                    <p>{`${t.labels.year5PersonnelExpense}: ${amount(forecast.personnelExpenses?.[4])}`}</p>
+                    <p>{`${t.labels.year5PersonnelExpense}: ${projectedAmount(forecast.personnelExpenses?.[4])}`}</p>
                     <p>{`${t.labels.year5PersonnelRevenue}: ${ratio(forecast.personnelExpenses?.[4], salesYear5)}`}</p>
                   </>
                 }
@@ -1172,7 +1215,7 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
 
         <SectionCard title="CAPEX">
           <p className="font-editorial text-lg text-slateInk">{t.capexQuestion}</p>
-          <div className="grid gap-2">
+          <div className="grid gap-2 md:grid-cols-2">
             <OptionCard
               onClick={() => setCapexMode('investment-plan')}
               selected={capexMode === 'investment-plan'}
@@ -1220,7 +1263,7 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
               <p className="text-sm text-mutedInk">{t.labels.fixedAssets}</p>
               <div className="grid gap-2 sm:grid-cols-5">
                 {YEARS.map((year, index) => (
-                  <UnitAmountInput
+                  <ForecastAmountInput compact lang={lang} unit={unit}
                     key={`fixed-${year}`}
                     label={`${t.labels.yearLabel} ${year}`}
                     onChange={(value) => {
@@ -1228,7 +1271,6 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
                       next[index] = value;
                       setFixedPlan(next);
                     }}
-                    unitLabel={selectedUnitLabel}
                     value={fixedPlan[index]}
                   />
                 ))}
@@ -1237,7 +1279,7 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
               <p className="text-sm text-mutedInk">{t.labels.intangibleAssets}</p>
               <div className="grid gap-2 sm:grid-cols-5">
                 {YEARS.map((year, index) => (
-                  <UnitAmountInput
+                  <ForecastAmountInput compact lang={lang} unit={unit}
                     key={`intangible-${year}`}
                     label={`${t.labels.yearLabel} ${year}`}
                     onChange={(value) => {
@@ -1245,7 +1287,6 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
                       next[index] = value;
                       setIntangiblePlan(next);
                     }}
-                    unitLabel={selectedUnitLabel}
                     value={intangiblePlan[index]}
                   />
                 ))}
@@ -1253,8 +1294,8 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
 
               <p className="font-editorial text-sm text-slateInk">
                 {lang === 'es'
-                  ? `Las inversiones a realizar en los próximos 5 años son ${formatNumber(totalInvestmentPlan, lang)} ${sentenceUnitLabel}.`
-                  : `The investments to be made over the next 5 years amount to ${formatNumber(totalInvestmentPlan, lang)} ${sentenceUnitLabel}.`}
+                  ? `Las inversiones a realizar en los próximos 5 años son ${formatOneDecimal(totalInvestmentPlan, lang)} ${sentenceUnitLabel}.`
+                  : `The investments to be made over the next 5 years amount to ${formatOneDecimal(totalInvestmentPlan, lang)} ${sentenceUnitLabel}.`}
               </p>
             </div>
           )}
@@ -1298,8 +1339,8 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
             }
             year5={
               <>
-                <p>{`${t.labels.year5Capex}: ${amount(fixedPlan[4] + intangiblePlan[4])}`}</p>
-                <p>{`${t.labels.cumulative5yCapex}: ${amount([...fixedPlan, ...intangiblePlan].reduce((a, b) => a + b, 0))}`}</p>
+                <p>{`${t.labels.year5Capex}: ${projectedAmount(fixedPlan[4] + intangiblePlan[4])}`}</p>
+                <p>{`${t.labels.cumulative5yCapex}: ${projectedAmount(totalInvestmentPlan)}`}</p>
                 <p>{`${t.labels.year5FixedRevenue}: ${formatNumber(fixedRatio, lang)}%`}</p>
                 <p>{`${t.labels.year5IntangibleRevenue}: ${formatNumber(intangibleRatio, lang)}%`}</p>
               </>
@@ -1343,7 +1384,7 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
             }
             year5={
               <>
-                <p>{`${t.labels.year5Amortization}: ${amount(projectedYear5Amortization)}`}</p>
+                <p>{`${t.labels.year5Amortization}: ${projectedAmount(projectedYear5Amortization)}`}</p>
                 <p>{`${t.labels.year5AmortizationOverRevenue}: ${ratio(projectedYear5Amortization, salesYear5)}`}</p>
               </>
             }
@@ -1359,9 +1400,9 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
           <div className="grid gap-3 md:grid-cols-2">
             <div className="rounded-xl border border-line bg-ivory p-3">
               <div className="space-y-1 font-editorial text-sm text-slateInk">
-                <p>{`${t.labels.calculatedCollectionDays}: ${formatDays(calculatedWorkingCapitalDays.collection, lang)}`}</p>
-                <p>{`${t.labels.calculatedInventoryDays}: ${formatDays(calculatedWorkingCapitalDays.inventory, lang)}`}</p>
-                <p>{`${t.labels.calculatedPaymentDays}: ${formatDays(calculatedWorkingCapitalDays.payment, lang)}`}</p>
+                <p>{`${t.labels.calculatedCollectionDays}: ${formatOneDecimal(calculatedWorkingCapitalDays.collection, lang)}`}</p>
+                <p>{`${t.labels.calculatedInventoryDays}: ${formatOneDecimal(calculatedWorkingCapitalDays.inventory, lang)}`}</p>
+                <p>{`${t.labels.calculatedPaymentDays}: ${formatOneDecimal(calculatedWorkingCapitalDays.payment, lang)}`}</p>
                 <p>{`${t.labels.currentOperatingWorkingCapital}: ${amount(currentOperatingWorkingCapital)}`}</p>
               </div>
             </div>
@@ -1369,9 +1410,9 @@ export function RevenueAssumptionsSpeedTrack({ lang, unit, backHref }: Props) {
             <div className="rounded-xl border border-line bg-ivory p-3">
               <p className="font-editorial text-sm text-mutedInk">{t.workingCapital.benchmarkTitle}</p>
               <div className="mt-1 space-y-1 font-editorial text-sm text-slateInk">
-                <p>{`${t.labels.benchmarkCollectionDays}: ${formatDays(BENCHMARK_COLLECTION_DAYS, lang)}`}</p>
-                <p>{`${t.labels.benchmarkInventoryDays}: ${formatDays(BENCHMARK_INVENTORY_DAYS, lang)}`}</p>
-                <p>{`${t.labels.benchmarkPaymentDays}: ${formatDays(BENCHMARK_PAYMENT_DAYS, lang)}`}</p>
+                <p>{`${t.labels.benchmarkCollectionDays}: ${formatOneDecimal(BENCHMARK_COLLECTION_DAYS, lang)}`}</p>
+                <p>{`${t.labels.benchmarkInventoryDays}: ${formatOneDecimal(BENCHMARK_INVENTORY_DAYS, lang)}`}</p>
+                <p>{`${t.labels.benchmarkPaymentDays}: ${formatOneDecimal(BENCHMARK_PAYMENT_DAYS, lang)}`}</p>
               </div>
             </div>
           </div>

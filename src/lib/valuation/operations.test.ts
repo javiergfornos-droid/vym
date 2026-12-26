@@ -110,3 +110,32 @@ test('Headcount selection replaces the percentage-based payroll inside the proje
   assert.deepEqual(forecast.assumptions?.personnelExpenses, [440, 440, 520, 520, 520]);
   near(forecast.years![0].EBITDA, 316);
 });
+
+test('Salary growth, mid-year hires and carry-forward reach EBITDA and DCF exactly once', () => {
+  const payroll = {
+    mode: 'salary-and-hires', currentFte: 10, additionalEmployees: [2, 0, 1, 0, 0],
+    growth: 3, benchmarkCost: 78, inflation: 2, hiringTiming: 'even',
+  } as const;
+  const forecast = projectOperations(historical, { ...plan, payroll });
+  assert.ok(forecast.assumptions && forecast.years && forecast.payroll);
+  assert.deepEqual(forecast.payroll.fte, [12, 12, 13, 13, 13]);
+  assert.deepEqual(forecast.payroll.averageFte, [11, 12, 12.5, 13, 13]);
+  near(forecast.payroll.costPerEmployee[0], 41.2);
+  near(forecast.years[0].personnelExpenses, 453.2);
+  near(forecast.years[1].personnelExpenses, 509.232);
+  near(forecast.years[2].personnelExpenses, 546.3635);
+  near(forecast.years[0].EBITDA, 302.8);
+  const dcf = calculateDcf({
+    historical, assumptions: {
+      ...forecast.assumptions, capexFixedAssets: [5, 5, 5, 5, 5], capexIntangibleAssets: [2, 2, 2, 2, 2],
+      dsoDays: 45.625, dioDays: 29.2, dpoDays: 73, wacc: 0.08, terminalGrowth: 0.02,
+    },
+  });
+  assert.deepEqual(dcf.errors, []);
+  near(dcf.years[1].EBITDA, 302.8);
+  const january = projectOperations(historical, { ...plan, payroll: { ...payroll, hiringTiming: 'start' } });
+  near(january.years![0].personnelExpenses, 494.4);
+  near(january.years![1].personnelExpenses, 509.232);
+  const invalidHires = { ...payroll, additionalEmployees: [2, 0, -1, 0, 0] };
+  assert.equal(projectOperations(historical, { ...plan, payroll: invalidHires }).years, null);
+});
