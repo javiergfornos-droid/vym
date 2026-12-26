@@ -74,6 +74,9 @@ export function projectCost(input: CostInput): ProjectionVector | null {
 export function projectFte(input: FteInput): FteProjection | null {
   const { mode, historicalCost, currentFte, additionalEmployees } = input;
   if (!Number.isSafeInteger(currentFte) || currentFte < 1 || !isAmount(historicalCost)) return null;
+  // An optional missing payroll is stored as zero. Never price new staff at that
+  // placeholder; only an explicit benchmark choice supplies an independent rate.
+  if (mode !== "benchmark-cpe-growth" && historicalCost === 0) return null;
   const initialCost = historicalCost / currentFte;
   let costPerEmployee: ProjectionVector | null;
   switch (mode) {

@@ -80,6 +80,14 @@ test("Hiring accumulates added staff; other FTE modes do not carry over hidden h
   check(sector?.personnelExpenses, [819, 859.95, 902.9475, 948.094875, 995.49961875]);
 });
 
+test("A missing payroll cannot silently turn new staff into free hires", () => {
+  const noPayroll = { ...payroll, historicalCost: 0 };
+  assert.equal(projectFte(noPayroll), null);
+  assert.equal(projectFte({ ...noPayroll, mode: "inflation-cpe-growth" }), null);
+  assert.equal(projectFte({ ...noPayroll, mode: "grow-cost-per-employee" }), null);
+  check(projectFte({ ...noPayroll, mode: "benchmark-cpe-growth" })?.personnelExpenses, [819, 859.95, 902.9475, 948.094875, 995.49961875]);
+});
+
 test("Invalid active inputs and overflowing forecasts return no values; unused controls cannot change the result", () => {
   for (const convergeYears of [0, 1.5, 6, NaN]) {
     assert.equal(projectCost({ ...cost, mode: "converge-benchmark", convergeYears }), null);

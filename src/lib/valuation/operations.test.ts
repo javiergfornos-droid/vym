@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { calculateDcf, projectOperations, projectSales, type HistoricalFinancials } from './index';
+import { targetGrowthPercent } from './operations';
+import { forecastAmount } from '../financial-amounts';
 
 const historical: HistoricalFinancials = {
   revenue: 2000, cogs: 1000, administrativeExpenses: 300, personnelExpenses: 400,
@@ -38,6 +40,29 @@ test('A target path has four compounding intervals, preserves endpoints and supp
   const target = { ...sales, mode: 'year1-year5' } as const;
   assert.deepEqual(projectSales(1000, target, 8), [100, 200, 400, 800, 1600]);
   assert.deepEqual(projectSales(1000, { ...target, firstYear: 0 }, 8), [0, 400, 800, 1200, 1600]);
+});
+
+test('Forecast inputs preserve the amount in each locale and distinguish missing sales from explicit zero', () => {
+  for (const [lang, text, decimal] of [['es', '2.000', '0,5'], ['en', '2,000', '0.5']] as const) {
+    const annual = (raw: string) => projectSales(2000, {
+      ...sales, mode: 'constant-5y', constant: forecastAmount(raw, lang, 'k-eur'),
+      additional: forecastAmount('', lang, 'k-eur', true),
+    }, 8.2);
+    assert.deepEqual(annual(text), [2000, 2000, 2000, 2000, 2000]);
+    assert.equal(annual(decimal)?.[4], 0.5);
+    assert.equal(annual('0')?.[4], 0);
+    for (const raw of ['', '2x5', '-20']) assert.equal(annual(raw), null);
+    assert.ok(Number.isNaN(forecastAmount('oops', lang, 'eur', true)));
+  }
+});
+
+test('Target growth describes recurring sales between years 1 and 5, not the change from historical sales', () => {
+  const path = projectSales(2000, { ...sales, mode: 'year1-year5', firstYear: 1000, target: 2000, additional: 200 }, 8.2);
+  assert.ok(path);
+  near(targetGrowthPercent(1000, 2000)!, 18.9207115002721);
+  near(path[1] - 200, (path[0] - 200) * (1 + targetGrowthPercent(1000, 2000)! / 100));
+  assert.equal(targetGrowthPercent(0, 2000), null);
+  assert.equal(targetGrowthPercent(2000, 0), null);
 });
 
 test('The five operating rows feed the DCF without reapplying growth or subtracting costs twice', () => {

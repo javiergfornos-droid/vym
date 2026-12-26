@@ -27,6 +27,12 @@ type OperatingPlan = {
 
 const validAmount = (value: number) => Number.isFinite(value) && value >= 0;
 
+// The target path spans four intervals and excludes any fixed additional line.
+export function targetGrowthPercent(firstYear: number, target: number) {
+  if (!validAmount(firstYear) || !validAmount(target) || !firstYear || !target) return null;
+  return ((target / firstYear) ** (1 / 4) - 1) * 100;
+}
+
 export function projectSales(base: number, plan: SalesPlan, benchmarkGrowth: number): ProjectionVector | null {
   if (!validAmount(base) || !validAmount(plan.additional)) return null;
   const { mode, firstYear, target } = plan;

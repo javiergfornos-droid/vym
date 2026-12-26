@@ -71,6 +71,13 @@ export function formatAmount(value: string, lang: Language) {
   return fraction ? grouped + (lang === 'es' ? ',' : '.') + fraction : grouped;
 }
 
+// Forecast inputs are live: an unfinished amount must not price a scenario at zero.
+export function forecastAmount(raw: string, lang: Language, unit: Unit, optional = false): number {
+  const parsed = parseAmount(raw, lang, unit);
+  if (parsed === '') return optional ? 0 : NaN;
+  return parsed === null || parsed.startsWith('-') ? NaN : Number(parsed);
+}
+
 export function formatEuros(cents: number, lang: Language) {
   const amount = formatAmount(fromCents(cents, 'eur'), lang);
   return lang === 'es' ? amount + ' €' : amount.replace(/^(\-?)/, '$1€');
