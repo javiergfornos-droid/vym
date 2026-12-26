@@ -31,7 +31,7 @@ export function TopNav({ lang, currentPath }: Props) {
           <LanguageSwitcher current={lang} href={currentPath} />
           <Link
             className="rounded-full bg-accent px-5 py-2 text-xs uppercase tracking-[0.15em] text-ivory transition hover:bg-slateInk"
-            href={withLang('/wizard/intro', lang)}
+            href={withLang('/wizard/company-identification', lang)}
           >
             {t.cta}
           </Link>

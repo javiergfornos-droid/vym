@@ -35,8 +35,10 @@ export function incomeTotals(income: Income, unit: Unit) {
   const operatingCosts = Math.abs(amount('purchases')) + Math.abs(amount('adminExpenses')) + Math.abs(amount('personnelExpenses'));
   const ebitda = revenue - operatingCosts;
   const ebit = ebitda - Math.abs(amount('amortizations'));
+  const ebt = ebit + amount('financialIncome') - Math.abs(amount('financialExpenses'));
+  const netIncome = ebt - Math.abs(amount('corporateTax'));
   return {
-    revenue, operatingCosts, ebitda, ebit,
+    revenue, operatingCosts, ebitda, ebit, ebt, netIncome,
     ebitdaMargin: revenue ? ebitda / revenue : null,
     ebitMargin: revenue ? ebit / revenue : null,
   };

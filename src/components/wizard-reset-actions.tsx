@@ -1,7 +1,5 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
-
 import { clearAllWizardStorage } from '@/lib/wizard-storage';
 
 type Props = {
@@ -10,8 +8,6 @@ type Props = {
 };
 
 export function WizardResetActions({ lang, onClearScreen }: Props) {
-  const router = useRouter();
-
   const labels =
     lang === 'es'
       ? {
@@ -25,7 +21,8 @@ export function WizardResetActions({ lang, onClearScreen }: Props) {
 
   const handleReturnToStart = () => {
     clearAllWizardStorage();
-    router.push(`/wizard/intro?lang=${lang}`);
+    // Reset local input state even when the user is already on the first step.
+    window.location.assign(`/wizard/company-identification?lang=${lang}`);
   };
 
   return (

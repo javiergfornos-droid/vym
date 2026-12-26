@@ -19,9 +19,9 @@ export default function TransitionAssumptionsPage({ searchParams }: Props) {
         }
         lang={lang}
         nextHref={`/wizard/revenue-assumptions/mode?${query}`}
-        step={6}
+        step={4}
         title={lang === 'es' ? 'Transición a supuestos' : 'Transition to assumptions'}
-        total={7}
+        total={5}
       >
         <div className="space-y-5 text-mutedInk">
           <p className="leading-relaxed">

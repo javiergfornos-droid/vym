@@ -22,9 +22,11 @@ export function FormattedNumberInput({ lang, unit, value, onChange, label, expen
   const [showError, setShowError] = useState(false);
   const invalid = draft !== null && parseAmount(draft, lang, unit) === null;
   const missing = required && !value;
+  const negativeSales = required && Number(value) < 0;
   const error = invalid
     ? lang === 'es' ? 'Revisa el importe. Ejemplo: 1.250,50' : 'Check the amount. Example: 1,250.50'
-    : missing ? lang === 'es' ? 'Introduce las ventas del ejercicio.' : 'Enter revenue for the year.' : '';
+    : negativeSales ? lang === 'es' ? 'Las ventas no pueden ser negativas.' : 'Revenue cannot be negative.'
+      : missing ? lang === 'es' ? 'Introduce las ventas del ejercicio.' : 'Enter revenue for the year.' : '';
 
   return (
     <div className="min-w-0">
@@ -50,8 +52,8 @@ export function FormattedNumberInput({ lang, unit, value, onChange, label, expen
           if (event.currentTarget.form?.querySelector(':invalid') === event.currentTarget) event.currentTarget.focus();
         }}
         onBlur={() => {
-          if (invalid) setShowError(true);
-          else setDraft(null);
+          if (invalid || negativeSales) setShowError(true);
+          if (!invalid) setDraft(null);
         }}
         onChange={(event) => {
           const raw = event.target.value;

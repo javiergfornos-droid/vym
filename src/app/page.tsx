@@ -27,7 +27,7 @@ const landingCopy: Record<Language, LandingCopy> = {
     hero: {
       eyebrow: 'PLATAFORMA PREMIUM DE VALORACIÓN',
       headline: 'Haz tu propio modelo y valora tu empresa.',
-      body: 'Introduce tu información financiera, proyecta tus hipótesis con referencias sectoriales y entiende cómo cada decisión afecta al valor.',
+      body: 'Con el método de descuento de flujos de caja, VYM estima cuánto vale hoy tu empresa a partir de la caja que esperas que genere en el futuro.',
       primaryCta: 'Valora tu empresa',
       secondaryCta: 'Cómo funciona',
     },
@@ -53,7 +53,7 @@ const landingCopy: Record<Language, LandingCopy> = {
     hero: {
       eyebrow: 'PREMIUM VALUATION PLATFORM',
       headline: 'Build your own model to value your company.',
-      body: 'Enter your financial information, project your assumptions with sector references, and understand how each decision affects value.',
+      body: 'VYM uses the discounted cash flow method to estimate what your company is worth today based on the cash you expect it to generate in the future.',
       primaryCta: 'Value your company',
       secondaryCta: 'How it works',
     },
@@ -98,7 +98,7 @@ export default function Home({ searchParams }: Props) {
               <div className="mt-10 flex flex-wrap gap-4">
                 <Link
                   className="rounded-full bg-accent px-7 py-3 text-xs uppercase tracking-[0.15em] text-ivory transition hover:bg-slateInk"
-                  href={withLang('/wizard/intro', lang)}
+                  href={withLang('/wizard/company-identification', lang)}
                 >
                   {copy.hero.primaryCta}
                 </Link>

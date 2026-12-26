@@ -4,10 +4,13 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "prebuild": "npm test",
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "pretest": "tsc -p tsconfig.tests.json",
+    "test": "node --test .next/tests/*.test.js .next/tests/valuation/*.test.js"
   },
   "dependencies": {
     "next": "14.2.5",

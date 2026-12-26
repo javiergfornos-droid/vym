@@ -43,7 +43,7 @@ export default function RevenueAssumptionsModePage({ searchParams }: Props) {
           </div>
         </section>
 
-        <WizardBottomNav backHref={`/wizard/transition-assumptions?${query}`} lang={lang} nextHref={undefined} step={7} total={7} />
+        <WizardBottomNav backHref={`/wizard/transition-assumptions?${query}`} lang={lang} nextHref={undefined} step={5} total={5} />
       </main>
     </>
   );

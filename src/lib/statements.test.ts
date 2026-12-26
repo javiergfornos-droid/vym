@@ -33,6 +33,8 @@ test('Mixed signs and previous sessions produce the same results across scales',
     const totals = incomeTotals(values, unit);
     assert.equal(totals.ebitda, 30_000_000);
     assert.equal(totals.ebit, 20_000_000);
+    assert.equal(totals.ebt, 18_000_000);
+    assert.equal(totals.netIncome, 13_500_000);
     assert.equal(totals.ebitdaMargin, 0.15);
     assert.equal(totals.ebitMargin, 0.1);
     assert.equal(fromCents(totals.revenue, unit), values.sales);
@@ -40,6 +42,26 @@ test('Mixed signs and previous sessions produce the same results across scales',
   }
   assert.deepEqual(restoreBalance({ assets: ['12.34', ''], liabilities: ['-1.5'], unit: 'k-eur' }, 'eur'),
     { assets: ['12340', ''], liabilities: ['-1500'], unit: 'eur' });
+});
+
+test('Financing and tax affect only the appropriate subtotals, including a loss of one cent', () => {
+  for (const sign of ['', '-']) {
+    const income = {
+      ...EMPTY_INCOME, sales: '1000', purchases: '-700', amortizations: '100',
+      financialIncome: '10.05', financialExpenses: sign + '209.99', corporateTax: sign + '0.07',
+    };
+    const totals = incomeTotals(income, 'eur');
+    assert.equal(totals.ebitda, 30_000);
+    assert.equal(totals.ebit, 20_000);
+    assert.equal(totals.ebt, 6);
+    assert.equal(totals.netIncome, -1);
+  }
+  const loss = { ...EMPTY_INCOME, sales: '1', purchases: '-1.1', financialExpenses: '-0.00000001', unit: 'm-eur' } as const;
+  for (const unit of ['eur', 'k-eur', 'm-eur'] as const) {
+    const totals = incomeTotals(restoreIncome(loss, unit), unit);
+    assert.equal(totals.ebt, -10_000_001);
+    assert.equal(totals.netIncome, totals.ebt);
+  }
 });
 
 test('Legacy decimal strings retain their scale after loading and reloading', () => {

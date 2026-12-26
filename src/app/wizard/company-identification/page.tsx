@@ -59,10 +59,10 @@ const PROVINCES = [
   'Zaragoza',
 ];
 
-const FOUNDATION_YEARS = Array.from({ length: 2026 - 1960 + 1 }, (_, index) => String(2026 - index));
-
 export default function CompanyIdentificationPage({ searchParams }: Props) {
-  const { lang, query } = getWizardContext(searchParams);
+  const { lang, query, yearOptions } = getWizardContext(searchParams);
+  const currentYear = Number(yearOptions[0]);
+  const foundationYears = Array.from({ length: currentYear - 1960 + 1 }, (_, index) => String(currentYear - index));
   const labels =
     lang === 'es'
       ? {
@@ -110,7 +110,7 @@ export default function CompanyIdentificationPage({ searchParams }: Props) {
     <>
       <TopNav currentPath={`/wizard/company-identification?${query}`} lang={lang} />
       <WizardStepShell
-        backHref="/wizard/intro"
+        backHref="/"
         description={
           <>
             {labels.subtitle} <strong>{labels.privacy}</strong>
@@ -118,15 +118,15 @@ export default function CompanyIdentificationPage({ searchParams }: Props) {
         }
         lang={lang}
         nextFormId="company-form"
-        step={2}
+        step={1}
         title={labels.title}
-        total={7}
+        total={5}
       >
         <CompanyIdentificationForm
-          foundationYears={FOUNDATION_YEARS}
+          foundationYears={foundationYears}
           lang={lang}
           labels={labels}
-          nextHref={`/wizard/unit-fiscal-year?${query}&lang=${lang}`}
+          nextHref={`/wizard/income-statement?${query}&lang=${lang}`}
           provinces={PROVINCES}
           revenueOptions={REVENUE_OPTIONS}
         />

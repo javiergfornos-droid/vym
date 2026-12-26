@@ -1,4 +1,4 @@
-import type { DcfInput, ProjectionVector, ValidationResult } from "./types";
+import { DCF_PROJECTION_YEARS, type DcfInput, type ProjectionVector, type ValidationResult } from "./types";
 
 const projectionFields = [
   "revenue",
@@ -34,6 +34,12 @@ const historicalFields = [
   "otherLiabilities",
 ] as const;
 
+// Costs enter the engine as magnitudes; signed balances (e.g. reserves) stay signed.
+const historicalMagnitudes = new Set<keyof DcfInput["historical"]>([
+  "revenue", "cogs", "administrativeExpenses", "personnelExpenses", "depreciationAndAmortization",
+  "financialExpenses", "corporateTax", "fixedAssetsGross", "intangibleAssetsGross",
+]);
+
 const isFiniteNumber = (value: number) => Number.isFinite(value);
 
 const validateProjectionVector = (
@@ -41,16 +47,20 @@ const validateProjectionVector = (
   vector: ProjectionVector,
   errors: string[],
 ) => {
-  if (!Array.isArray(vector) || vector.length !== 5) {
+  if (!Array.isArray(vector) || vector.length !== DCF_PROJECTION_YEARS) {
     errors.push(`${name} must contain exactly five projected values for years 1 through 5.`);
     return;
   }
 
-  vector.forEach((value, index) => {
+  // Array.forEach skips holes, which would otherwise reach the cash flow calculation.
+  for (let index = 0; index < DCF_PROJECTION_YEARS; index++) {
+    const value = vector[index];
     if (!isFiniteNumber(value)) {
       errors.push(`${name}[${index + 1}] must be a finite number.`);
+    } else if (value < 0) {
+      errors.push(`${name}[${index + 1}] cannot be negative.`);
     }
-  });
+  }
 };
 
 export const validateDcfInput = (input: DcfInput): ValidationResult => {
@@ -60,25 +70,16 @@ export const validateDcfInput = (input: DcfInput): ValidationResult => {
   ];
 
   historicalFields.forEach((field) => {
-    if (!isFiniteNumber(input.historical[field])) {
+    const value = input.historical[field];
+    if (!isFiniteNumber(value)) {
       errors.push(`historical.${field} must be a finite number.`);
+    } else if (historicalMagnitudes.has(field) && value < 0) {
+      errors.push(`historical.${field} cannot be negative.`);
     }
   });
 
   projectionFields.forEach((field) => {
     validateProjectionVector(`assumptions.${field}`, input.assumptions[field], errors);
-  });
-
-  input.assumptions.capexFixedAssets.forEach((value, index) => {
-    if (value < 0) {
-      errors.push(`assumptions.capexFixedAssets[${index + 1}] cannot be negative.`);
-    }
-  });
-
-  input.assumptions.capexIntangibleAssets.forEach((value, index) => {
-    if (value < 0) {
-      errors.push(`assumptions.capexIntangibleAssets[${index + 1}] cannot be negative.`);
-    }
   });
 
   (["dsoDays", "dioDays", "dpoDays"] as const).forEach((field) => {
